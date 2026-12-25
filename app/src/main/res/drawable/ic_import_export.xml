@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Document outline with folded corner -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,2H6c-1.1,0 -2,0.9 -2,2v16c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V8l-6,-6zM18,20H6V4h7v5h5v11z" />
+    <!-- Up/down import-export arrows inside document -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.5,10.5L7,13h1.7v4h1.6v-4H12L9.5,10.5zM15.3,15v-4h-1.6v4H12l2.5,2.5L17,15H15.3z" />
+</vector>

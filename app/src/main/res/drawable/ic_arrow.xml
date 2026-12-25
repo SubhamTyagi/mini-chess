@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Origin dot (start square) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6,15.5 A2.5,2.5 0 1,1 6,20.5 A2.5,2.5 0 1,1 6,15.5 Z" />
+    <!-- Curved chess-plan arrow arcing up-right to target square -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M7.5,16.2 C9.5,10 13.5,8.2 17.2,8.2" />
+    <!-- Crisp triangular arrowhead -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M15.2,3.8 L21.4,8.2 L15.2,12.6 Z" />
+</vector>

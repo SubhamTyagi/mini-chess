@@ -32,6 +32,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.subhamtyagi.mini.chess.R
+import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
+import kotlin.math.roundToInt
 
 
 @Composable
@@ -42,8 +44,6 @@ fun DraggableResizableFloatingWindow(
 ) {
     var windowWidth by remember { mutableStateOf(300.dp) }
     var windowHeight by remember { mutableStateOf(400.dp) }
-    var offsetX by remember { mutableStateOf(2.dp) }
-    var offsetY by remember { mutableStateOf(2.dp) }
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
 
@@ -51,8 +51,8 @@ fun DraggableResizableFloatingWindow(
         modifier = Modifier
             .offset {
                 IntOffset(
-                    offsetX.roundToPx(),
-                    offsetY.roundToPx()
+                    dragOffsetX.roundToInt(),
+                    dragOffsetY.roundToInt()
                 )
             }
             .size(width = windowWidth, height = windowHeight)
@@ -101,9 +101,8 @@ fun DraggableResizableFloatingWindow(
                 .fillMaxSize()
                 .padding(top = 40.dp, start = 8.dp, end = 8.dp, bottom = 24.dp)
         ) {
-
-            WebViewScreen("https://lichess.org/analysis/")
-
+            val game = remember { AnalysisGame() }
+            ChessAnalysisView(game = game, onRequestFocus = {})
         }
         val density = LocalDensity.current
         Box(
