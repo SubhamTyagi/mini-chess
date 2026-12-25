@@ -200,6 +200,8 @@ enum class GameStatus(val label: String) {
     CHECK("Check"),
     CHECKMATE_WHITE("White wins by checkmate"),
     CHECKMATE_BLACK("Black wins by checkmate"),
+    RESIGNED_WHITE("White resigned (0-1)"),
+    RESIGNED_BLACK("Black resigned (1-0)"),
     STALEMATE("Draw by stalemate"),
     DRAW_FIFTY_MOVE("Draw by 50-move rule"),
     DRAW_INSUFFICIENT_MATERIAL("Draw by insufficient material"),
@@ -219,7 +221,8 @@ enum class ArrowColor(val label: String, val argb: Long) {
     GREEN("Green", 0xCC15781B),
     RED("Red", 0xCCD64526),
     BLUE("Blue", 0xCC1A5FB4),
-    ORANGE("Orange", 0xCCE68F00)
+    ORANGE("Orange", 0xCCE68F00),
+    TEAL("Teal", 0xCC00B8D4)
 }
 
 enum class ArrowColorMode(val label: String) {

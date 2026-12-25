@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 const val FLOATING_HEADER_DP = 34
 const val FLOATING_FOOTER_DP = 32
 const val FLOATING_MOVE_LIST_DP = 28
+const val FLOATING_ENGINE_BAR_DP = 24
 const val FLOATING_CHROME_HEIGHT_DP = FLOATING_HEADER_DP + FLOATING_FOOTER_DP
 
 fun Context.dpToPx(dp: Int): Int {
@@ -22,13 +23,16 @@ fun createLayoutParams(
     savedBoardSidePx: Int,
     savedX: Int,
     savedY: Int,
-    showMoveList: Boolean
+    showMoveList: Boolean,
+    showEngineBar: Boolean = false,
+    fullScreenWindow: Boolean = false
 ): WindowManager.LayoutParams {
     val displayMetrics = context.resources.displayMetrics
     val screenWidth = displayMetrics.widthPixels
     val screenHeight = displayMetrics.heightPixels
     val chromeHeight = context.dpToPx(FLOATING_CHROME_HEIGHT_DP)
-    val extraListHeight = if (showMoveList) context.dpToPx(FLOATING_MOVE_LIST_DP) else 0
+    val extraListHeight = (if (showMoveList) context.dpToPx(FLOATING_MOVE_LIST_DP) else 0) +
+        (if (showEngineBar) context.dpToPx(FLOATING_ENGINE_BAR_DP) else 0)
     val maxBoardSide = minOf(
         screenWidth,
         (screenHeight - chromeHeight - extraListHeight).coerceAtLeast(1)
@@ -38,12 +42,16 @@ fun createLayoutParams(
     val boardSide = (if (savedBoardSidePx > 0) savedBoardSidePx else defaultBoardSide)
         .coerceIn(minBoardSide, maxBoardSide)
 
-    val width = boardSide
-    val height = (boardSide + chromeHeight + extraListHeight).coerceAtMost(screenHeight)
+    val width = if (fullScreenWindow) screenWidth else boardSide
+    val height = if (fullScreenWindow) {
+        screenHeight
+    } else {
+        (boardSide + chromeHeight + extraListHeight).coerceAtMost(screenHeight)
+    }
     val maxX = (screenWidth - width).coerceAtLeast(0)
     val maxY = (screenHeight - height).coerceAtLeast(0)
-    val initialX = (if (savedX >= 0) savedX else (screenWidth - width) / 2).coerceIn(0, maxX)
-    val initialY = (if (savedY >= 0) savedY else context.dpToPx(64)).coerceIn(0, maxY)
+    val initialX = if (fullScreenWindow) 0 else (if (savedX >= 0) savedX else (screenWidth - width) / 2).coerceIn(0, maxX)
+    val initialY = if (fullScreenWindow) 0 else (if (savedY >= 0) savedY else context.dpToPx(64)).coerceIn(0, maxY)
 
     @Suppress("DEPRECATION")
     val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -86,6 +94,13 @@ fun updateWindowFocusability(
     }
     try {
         windowManager.updateViewLayout(view, params)
+        if (focusable) {
+            view.post {
+                if (view.isAttachedToWindow) {
+                    view.requestFocus()
+                }
+            }
+        }
     } catch (_: IllegalArgumentException) {
         // View is no longer attached to WindowManager.
     }

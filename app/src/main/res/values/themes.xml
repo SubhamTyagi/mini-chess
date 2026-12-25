@@ -8,4 +8,10 @@
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:backgroundDimEnabled">false</item>
     </style>
+
+    <style name="Theme.GameAnalyzer" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#FF181613</item>
+        <item name="android:statusBarColor">#FF181613</item>
+        <item name="android:navigationBarColor">#FF181613</item>
+    </style>
 </resources>

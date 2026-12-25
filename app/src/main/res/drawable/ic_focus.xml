@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Four corner brackets framing a center dot for Focus Mode -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,8V3h5v2H5v3H3zM16,3h5v5h-2V5h-3V3zM3,16h2v3h3v2H3v-5zM19,19v-3h2v5h-5v-2h3zM12,9a3,3 0 1,1 0,6a3,3 0 0,1 0,-6z" />
+</vector>

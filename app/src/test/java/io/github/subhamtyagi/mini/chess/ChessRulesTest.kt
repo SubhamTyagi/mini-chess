@@ -5,7 +5,12 @@ import io.github.subhamtyagi.mini.chess.chess.ArrowColor
 import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
+import io.github.subhamtyagi.mini.chess.chess.MoveTreePaths
+import io.github.subhamtyagi.mini.chess.chess.OpeningBook
 import io.github.subhamtyagi.mini.chess.chess.PgnParser
+import io.github.subhamtyagi.mini.chess.chess.engine.MoveEvaluator
+import io.github.subhamtyagi.mini.chess.chess.engine.MoveQuality
+import io.github.subhamtyagi.mini.chess.chess.engine.NodeEval
 import io.github.subhamtyagi.mini.chess.chess.PieceColor
 import io.github.subhamtyagi.mini.chess.chess.PieceType
 import io.github.subhamtyagi.mini.chess.chess.Square
@@ -199,10 +204,10 @@ class ChessRulesTest {
         game.playMove(game.currentPosition.parseSan("c5")!!)
         val c5 = game.currentNode
         assertEquals("e5", c5.parent!!.children[0].san)
-        assertEquals("c5", c5.parent!!.children[1].san)
+        assertEquals("c5", c5.parent.children[1].san)
 
         game.promoteVariation(c5)
-        assertEquals("c5", c5.parent!!.children[0].san)
+        assertEquals("c5", c5.parent.children[0].san)
 
         game.deleteFromNode(c5)
         assertEquals("e4", game.currentNode.san)
@@ -312,5 +317,253 @@ class ChessRulesTest {
         assertFalse("Cannot capture own piece", game.toggleArrow(a1, Square.fromAlgebraic("a2")!!, ArrowColor.GREEN))
         assertFalse("Knight cannot move like bishop", game.toggleArrow(g8, Square.fromAlgebraic("e6")!!, ArrowColor.RED))
         assertEquals(3, game.arrows.size)
+    }
+
+    @Test
+    fun splitGamesParsesMultipleAnnotatedGamesSafely() {
+        val multiPgn = """
+            [Event "Game One"]
+            [White "Kasparov"]
+            [Black "Karpov"]
+            [Date "1985.11.09"]
+            [Result "0-1"]
+
+            1. e4 c5 {Sicilian
+            [Not a header inside comment]
+            Defense} 2. Nf3 e6 0-1
+
+            [Event "Game Two"]
+            [White "Fischer"]
+            [Black "Spassky"]
+            [Result "1-0"]
+
+            1. c4 e6 2. Nf3 {Reti / QGD setup} 1-0
+            [Event "Game Three"]
+            [White "Carlsen"]
+            [Black "Anand"]
+            [Result "1/2-1/2"]
+
+            1. d4 d5 1/2-1/2
+        """.trimIndent()
+
+        val entries = PgnParser.splitGames(multiPgn)
+        assertEquals(3, entries.size)
+        assertEquals("Kasparov – Karpov", entries[0].title)
+        assertTrue(entries[0].hasComments)
+        assertEquals("Fischer – Spassky", entries[1].title)
+        assertTrue(entries[1].hasComments)
+        assertEquals("Carlsen – Anand", entries[2].title)
+        assertFalse(entries[2].hasComments)
+
+        // Parsing individual game entries preserves comments cleanly
+        val game1 = PgnParser.parse(entries[0].rawPgn).getOrThrow()
+        assertEquals("Sicilian\n[Not a header inside comment]\nDefense", game1.root.children[0].children[0].comment)
+    }
+
+    @Test
+    fun tempMovesDoNotMutatePgnAndCanBeDeletedOrCleared() {
+        val pgn = """
+            [Event "Test"]
+            [White "White"]
+            [Black "Black"]
+            [Result "*"]
+
+            1. e4 e5 2. Nf3 Nc6 *
+        """.trimIndent()
+        val game = AnalysisGame().apply { tempMovesEnabled = true }
+        assertTrue(game.importPgn(pgn).isSuccess)
+        val originalExport = game.exportPgn()
+        val originalTreeVersion = game.treeVersion
+
+        // Step to 1. e4 and play temporary exploration moves 1...d5 2. exd5
+        game.goForward()
+        assertEquals("e4", game.activeNode.san)
+        assertTrue(game.playMove(game.currentPosition.parseSan("d5")!!))
+        assertTrue(game.playMove(game.currentPosition.parseSan("exd5")!!))
+
+        // PGN tree and export must remain completely untouched
+        assertEquals(originalTreeVersion, game.treeVersion)
+        assertEquals(originalExport, game.exportPgn())
+        assertEquals(listOf("d5", "exd5"), game.tempNodes.map { it.san })
+        assertEquals(1, game.tempIndex)
+        assertEquals("exd5", game.activeNode.san)
+
+        // Prev / Next steps inside the temp list
+        game.goBack()
+        assertEquals(0, game.tempIndex)
+        assertEquals("d5", game.activeNode.san)
+        game.goForward()
+        assertEquals(1, game.tempIndex)
+        assertEquals("exd5", game.activeNode.san)
+
+        // Delete removes current temp move and returns to previous temp move
+        game.deleteCurrentTempMove()
+        assertEquals(listOf("d5"), game.tempNodes.map { it.san })
+        assertEquals(0, game.tempIndex)
+        assertEquals("d5", game.activeNode.san)
+
+        // Delete last remaining temp move returns cleanly to the PGN anchor
+        game.deleteCurrentTempMove()
+        assertFalse(game.hasTempMoves)
+        assertEquals(-1, game.tempIndex)
+        assertEquals("e4", game.activeNode.san)
+
+        // Clear removes an entire multi-move temp line
+        assertTrue(game.playMove(game.currentPosition.parseSan("c5")!!))
+        assertTrue(game.playMove(game.currentPosition.parseSan("Nf3")!!))
+        assertTrue(game.hasTempMoves)
+        game.clearTempMoves()
+        assertFalse(game.hasTempMoves)
+        assertEquals("e4", game.activeNode.san)
+    }
+
+    @Test
+    fun selectingPgnMoveClearsTempAndActivatesVariationLine() {
+        val pgn = """
+            [Event "Variations"]
+            [White "White"]
+            [Black "Black"]
+            [Result "*"]
+
+            1. e4 e5 (1... c5 2. Nf3 d6) 2. Nf3 Nc6 *
+        """.trimIndent()
+        val game = AnalysisGame().apply { tempMovesEnabled = true }
+        assertTrue(game.importPgn(pgn).isSuccess)
+
+        val e4 = game.rootNode.children[0]
+        val e5 = e4.children[0]
+        val c5 = e4.children[1]
+        val varNf3 = c5.children[0]
+        val varD6 = varNf3.children[0]
+
+        // Create temporary moves from 1. e4
+        game.jumpToNode(e4)
+        assertTrue(game.playMove(game.currentPosition.parseSan("d5")!!))
+        assertTrue(game.hasTempMoves)
+
+        // Selecting the PGN alternative variation clears temp moves and activates that line
+        game.jumpToNode(c5)
+        assertFalse(game.hasTempMoves)
+        assertEquals(c5.id, game.activeNode.id)
+
+        // Stepping forward follows the variation line
+        game.goForward()
+        assertEquals(varNf3.id, game.activeNode.id)
+        game.goForward()
+        assertEquals(varD6.id, game.activeNode.id)
+
+        // Stepping back to the branch point and forward again stays on the activated variation line
+        game.jumpToNode(c5)
+        game.goBack()
+        assertEquals(e4.id, game.activeNode.id)
+        game.goForward()
+        assertEquals(c5.id, game.activeNode.id)
+
+        // Selecting the mainline move switches the active PGN line back to mainline
+        game.jumpToNode(e5)
+        game.goBack()
+        assertEquals(e4.id, game.activeNode.id)
+        game.goForward()
+        assertEquals(e5.id, game.activeNode.id)
+    }
+
+    @Test
+    fun nodePathAndTempMovesRoundTripRestoreExactPosition() {
+        val pgn = """
+            [Event "Session Save"]
+            [White "W"]
+            [Black "B"]
+            [Result "*"]
+
+            1. e4 e5 (1... c5 2. Nf3 d6) 2. Nf3 Nc6 *
+        """.trimIndent()
+
+        // Navigate deep into variation and make 2 temporary moves
+        val original = AnalysisGame().apply { tempMovesEnabled = true }
+        assertTrue(original.importPgn(pgn).isSuccess)
+        val varD6 = original.rootNode.children[0].children[1].children[0].children[0]
+        original.jumpToNode(varD6)
+        assertTrue(original.playMove(original.currentPosition.parseSan("d4")!!))
+        assertTrue(original.playMove(original.currentPosition.parseSan("cxd4")!!))
+        original.goBack() // Stop at index 0 (4. d4) inside the 2-move temp line
+
+        val encodedPath = MoveTreePaths.encodePath(original.exportNodePath())
+        val encodedTemp = MoveTreePaths.encodeUciMoves(original.exportTempMovesUci())
+        val savedTempIndex = original.tempIndex
+        val expectedFen = original.currentPosition.toFen()
+        val exportedPgn = original.exportPgn()
+
+        // Restore into a fresh AnalysisGame
+        val restored = AnalysisGame().apply { tempMovesEnabled = true }
+        assertTrue(restored.importPgn(exportedPgn).isSuccess)
+        restored.restoreNodePath(MoveTreePaths.decodePath(encodedPath))
+        restored.restoreTempMoves(MoveTreePaths.decodeUciMoves(encodedTemp), savedTempIndex)
+
+        assertEquals(listOf(0, 1, 0, 0), restored.exportNodePath())
+        assertEquals("d6", restored.currentNode.san)
+        assertEquals(listOf("d4", "cxd4"), restored.tempNodes.map { it.san })
+        assertEquals(0, restored.tempIndex)
+        assertEquals(expectedFen, restored.currentPosition.toFen())
+    }
+
+    @Test
+    fun openingBookRecognizesOpeningsTranspositionsAndExplorerMoves() {
+        val game = AnalysisGame()
+        assertTrue(game.importPgn("1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 *").isSuccess)
+        game.goToEnd()
+        val najdorf = OpeningBook.findOpening(game.currentNode)
+        assertNotNull(najdorf)
+        assertEquals("B90", najdorf!!.eco)
+        assertTrue(najdorf.name.contains("Najdorf"))
+
+        // Explorer from starting position returns e4, d4, c4, Nf3 etc. sorted by book line count
+        val startMoves = OpeningBook.exploreFrom(ChessPosition.startingPosition())
+        assertTrue(startMoves.isNotEmpty())
+        assertTrue(startMoves.any { it.san == "e4" })
+        assertTrue(startMoves.any { it.san == "d4" })
+        assertTrue(startMoves.first().lineCount >= startMoves.last().lineCount)
+
+        // Transposition check: QGD reached via 1.d4 Nf6 2.c4 e6 3.Nf3 d5
+        val trans = AnalysisGame()
+        assertTrue(trans.importPgn("1. d4 Nf6 2. c4 e6 3. Nf3 d5 *").isSuccess)
+        trans.goToEnd()
+        assertNotNull(OpeningBook.findOpening(trans.currentNode))
+    }
+
+    @Test
+    fun moveEvaluatorClassifiesWhiteAndBlackMovesAccurately() {
+        val start = ChessPosition.startingPosition()
+        val e4Move = start.parseSan("e4")!!
+        val afterE4 = start.applyMoveUnchecked(e4Move)
+
+        // Best move matching top engine move
+        val best = MoveEvaluator.evaluateMove(
+            parentEval = NodeEval(whiteCp = 30, whiteMate = null, bestMoveUci = "e2e4", depth = 12),
+            currentEval = NodeEval(whiteCp = 28, whiteMate = null, bestMoveUci = "e7e5", depth = 12),
+            parentPos = start,
+            playedMove = e4Move
+        )
+        assertEquals(MoveQuality.BEST, best?.quality)
+
+        // White blunder dropping 350cp
+        val blunder = MoveEvaluator.evaluateMove(
+            parentEval = NodeEval(whiteCp = 100, whiteMate = null, bestMoveUci = "d2d4", depth = 12),
+            currentEval = NodeEval(whiteCp = -250, whiteMate = null, bestMoveUci = "e7e5", depth = 12),
+            parentPos = start,
+            playedMove = e4Move
+        )
+        assertEquals(MoveQuality.BLUNDER, blunder?.quality)
+        assertEquals("d4", blunder?.bestMoveSan)
+
+        // Black mistake allowing White eval to jump +180cp
+        val e5Move = afterE4.parseSan("e5")!!
+        val blackMistake = MoveEvaluator.evaluateMove(
+            parentEval = NodeEval(whiteCp = 20, whiteMate = null, bestMoveUci = "c7c5", depth = 12),
+            currentEval = NodeEval(whiteCp = 200, whiteMate = null, bestMoveUci = "d2d4", depth = 12),
+            parentPos = afterE4,
+            playedMove = e5Move
+        )
+        assertEquals(MoveQuality.MISTAKE, blackMistake?.quality)
+        assertEquals("c5", blackMistake?.bestMoveSan)
     }
 }

@@ -6,7 +6,7 @@
     android:background="@drawable/card_design"
     android:orientation="vertical">
 
-    <!-- Compact top app bar: draggable background + all icon actions -->
+    <!-- Compact top app bar: draggable background + board tools -->
     <RelativeLayout
         android:id="@+id/floating_view_header"
         android:layout_width="match_parent"
@@ -28,69 +28,96 @@
 
         <LinearLayout
             android:id="@+id/header_actions"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_centerInParent="true"
+            android:layout_toStartOf="@id/close_window"
+            android:layout_toEndOf="@id/hide_window"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
 
             <ImageView
                 android:id="@+id/btn_flip"
-                android:layout_width="26dp"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Flip board"
-                android:padding="4dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_flip" />
 
             <ImageView
                 android:id="@+id/btn_arrow"
-                android:layout_width="26dp"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Draw arrows (long-press to clear)"
-                android:padding="4dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_arrow" />
 
             <ImageView
                 android:id="@+id/btn_edit"
-                android:layout_width="26dp"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Edit board"
-                android:padding="4dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_edit" />
 
             <ImageView
                 android:id="@+id/btn_fen_pgn"
-                android:layout_width="26dp"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
-                android:contentDescription="Import or export FEN/PGN"
-                android:padding="4dp"
+                android:contentDescription="Import or export PGN/FEN"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_import_export" />
 
             <ImageView
-                android:id="@+id/btn_reset"
-                android:layout_width="26dp"
+                android:id="@+id/btn_analyze_game"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Game analysing mode"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_book" />
+
+            <ImageView
+                android:id="@+id/btn_reset"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Reset board"
-                android:padding="4dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_reset" />
 
             <ImageView
                 android:id="@+id/btn_settings"
-                android:layout_width="26dp"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_marginHorizontal="1dp"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Settings"
-                android:padding="4dp"
+                android:padding="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_settings" />
 
@@ -125,7 +152,7 @@
 
     </FrameLayout>
 
-    <!-- Lower bar: turn/status dot + move navigation icons + resize handle -->
+    <!-- Lower bar: turn/status dot + ALL navigation & engine buttons + resize handle -->
     <LinearLayout
         android:id="@+id/footer"
         android:layout_width="match_parent"
@@ -146,6 +173,7 @@
             android:id="@+id/status_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="2dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="#00B8D4"
@@ -153,59 +181,155 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
+        <!-- Analysis mode buttons: Stockfish analysis + Play vs Stockfish on left, larger < > nav buttons -->
         <LinearLayout
             android:id="@+id/nav_buttons"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:gravity="center"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <ImageView
-                android:id="@+id/btn_nav_first"
-                android:layout_width="32dp"
+                android:id="@+id/btn_engine"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_weight="1"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Toggle Stockfish analysis"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_engine" />
+
+            <ImageView
+                android:id="@+id/btn_play_sf"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_weight="1"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Play vs Stockfish"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_play" />
+
+            <View
+                android:layout_width="1dp"
+                android:layout_height="16dp"
+                android:layout_marginHorizontal="2dp"
+                android:background="#3A3835" />
+
+            <ImageView
+                android:id="@+id/btn_nav_first"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_weight="0.9"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Go to start"
-                android:padding="5dp"
+                android:padding="6dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_nav_first" />
 
             <ImageView
                 android:id="@+id/btn_nav_prev"
-                android:layout_width="32dp"
-                android:layout_height="30dp"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1.45"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Previous move"
-                android:padding="5dp"
-                android:scaleType="centerInside"
+                android:padding="1dp"
+                android:scaleType="fitCenter"
                 android:src="@drawable/ic_nav_prev" />
 
             <ImageView
                 android:id="@+id/btn_nav_next"
-                android:layout_width="32dp"
-                android:layout_height="30dp"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1.45"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Next move"
-                android:padding="5dp"
-                android:scaleType="centerInside"
+                android:padding="1dp"
+                android:scaleType="fitCenter"
                 android:src="@drawable/ic_nav_next" />
 
             <ImageView
                 android:id="@+id/btn_nav_last"
-                android:layout_width="32dp"
+                android:layout_width="0dp"
                 android:layout_height="30dp"
+                android:layout_weight="0.9"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="Go to end"
-                android:padding="5dp"
+                android:padding="6dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_nav_last" />
 
         </LinearLayout>
 
+        <!-- Play-vs-Stockfish controls: hint, takeback/undo, resign, exit to analysis -->
+        <LinearLayout
+            android:id="@+id/play_buttons"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/btn_hint"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Engine hint"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_hint" />
+
+            <ImageView
+                android:id="@+id/btn_takeback"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Undo move"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_undo" />
+
+            <ImageView
+                android:id="@+id/btn_resign"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Resign game"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_flag" />
+
+            <ImageView
+                android:id="@+id/btn_exit_play"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="Exit play mode"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/round_close" />
+
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/btn_focus"
+            android:layout_width="42dp"
+            android:layout_height="44dp"
+            android:background="?android:selectableItemBackgroundBorderless"
+            android:contentDescription="Focus mode"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_focus"
+            android:visibility="gone" />
+
         <ImageView
             android:id="@+id/resizeHandler"
-            android:layout_width="30dp"
+            android:layout_width="28dp"
             android:layout_height="30dp"
             android:alpha="0.7"
             android:background="?android:selectableItemBackgroundBorderless"

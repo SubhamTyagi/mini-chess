@@ -6,9 +6,99 @@ data class ParsedPgnGame(
     val nextNodeId: Int
 )
 
+data class PgnGameEntry(
+    val index: Int,
+    val headers: Map<String, String>,
+    val rawPgn: String
+) {
+    val title: String
+        get() {
+            val white = headers["White"]?.takeIf { it.isNotBlank() }
+            val black = headers["Black"]?.takeIf { it.isNotBlank() }
+            return when {
+                white != null && black != null -> "$white – $black"
+                white != null -> white
+                black != null -> black
+                else -> headers["Event"]?.takeIf { it.isNotBlank() } ?: "Game ${index + 1}"
+            }
+        }
+
+    val subtitle: String
+        get() {
+            val parts = mutableListOf<String>()
+            headers["Event"]?.takeIf { it.isNotBlank() && it != "?" }?.let { parts.add(it) }
+            headers["Date"]?.takeIf { it.isNotBlank() && it != "????.??.??" }?.let { parts.add(it) }
+            headers["Result"]?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            return parts.joinToString(" • ")
+        }
+
+    val hasComments: Boolean
+        get() = rawPgn.contains('{') || rawPgn.contains(';')
+}
+
 object PgnParser {
     private val HEADER_REGEX = Regex("""^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\]\s*$""")
     private val RESULT_TOKENS = setOf("1-0", "0-1", "1/2-1/2", "*")
+
+    /**
+     * Splits a multi-game PGN file into individual lightweight [PgnGameEntry] items without
+     * parsing every move tree upfront (so even large annotated collections load instantly).
+     */
+    fun splitGames(rawPgn: String): List<PgnGameEntry> {
+        val cleaned = rawPgn.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n")
+        if (cleaned.isBlank()) return emptyList()
+
+        val games = mutableListOf<PgnGameEntry>()
+        val currentLines = mutableListOf<String>()
+        val currentHeaders = linkedMapOf<String, String>()
+        var seenMovetext = false
+        var inBraceComment = false
+
+        fun flushCurrent() {
+            val text = currentLines.joinToString("\n").trim()
+            if (text.isNotEmpty() && (currentHeaders.isNotEmpty() || seenMovetext)) {
+                games.add(
+                    PgnGameEntry(
+                        index = games.size,
+                        headers = LinkedHashMap(currentHeaders),
+                        rawPgn = text
+                    )
+                )
+            }
+            currentLines.clear()
+            currentHeaders.clear()
+            seenMovetext = false
+        }
+
+        for (line in cleaned.lineSequence()) {
+            val headerMatch = if (!inBraceComment) HEADER_REGEX.matchEntire(line) else null
+            if (headerMatch != null) {
+                if (seenMovetext) {
+                    flushCurrent()
+                }
+                val key = headerMatch.groupValues[1]
+                val value = headerMatch.groupValues[2].replace("\\\"", "\"").replace("\\\\", "\\")
+                currentHeaders[key] = value
+                currentLines.add(line)
+            } else {
+                if (line.isNotBlank()) {
+                    seenMovetext = true
+                }
+                currentLines.add(line)
+                // Track multiline `{ ... }` comment state while respecting `;` line comments
+                var i = 0
+                while (i < line.length) {
+                    val ch = line[i]
+                    if (!inBraceComment && ch == ';') break
+                    if (ch == '{') inBraceComment = true
+                    else if (ch == '}') inBraceComment = false
+                    i++
+                }
+            }
+        }
+        flushCurrent()
+        return games
+    }
 
     fun parse(rawPgn: String): Result<ParsedPgnGame> {
         val text = rawPgn.trim()
