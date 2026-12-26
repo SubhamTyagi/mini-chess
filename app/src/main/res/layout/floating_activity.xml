@@ -11,18 +11,19 @@
         android:id="@+id/floating_view_header"
         android:layout_width="match_parent"
         android:layout_height="34dp"
-        android:paddingStart="2dp"
-        android:paddingEnd="2dp">
+        android:paddingStart="1dp"
+        android:paddingEnd="1dp">
 
         <ImageView
             android:id="@+id/hide_window"
-            android:layout_width="28dp"
+            android:layout_width="22dp"
             android:layout_height="30dp"
             android:layout_alignParentStart="true"
             android:layout_centerVertical="true"
             android:background="?android:selectableItemBackgroundBorderless"
             android:contentDescription="@string/cd_minimize_window"
-            android:padding="5dp"
+            android:paddingHorizontal="2dp"
+            android:paddingVertical="5dp"
             android:scaleType="centerInside"
             android:src="@drawable/round_mini" />
 
@@ -34,18 +35,18 @@
             android:layout_toEndOf="@id/hide_window"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp">
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp">
 
             <ImageView
                 android:id="@+id/btn_flip"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_flip_board"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_flip" />
 
@@ -53,11 +54,11 @@
                 android:id="@+id/btn_arrow"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_draw_arrows"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_arrow" />
 
@@ -65,11 +66,11 @@
                 android:id="@+id/btn_edit"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_edit_board"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_edit" />
 
@@ -77,23 +78,35 @@
                 android:id="@+id/btn_fen_pgn"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_import_export"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_import_export" />
+
+            <ImageView
+                android:id="@+id/btn_scan_screen"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_weight="1"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_scan_screen"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_camera" />
 
             <ImageView
                 android:id="@+id/btn_analyze_game"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_analyze_game_mode"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_book" />
 
@@ -101,11 +114,11 @@
                 android:id="@+id/btn_reset"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_reset_board"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_reset" />
 
@@ -113,11 +126,11 @@
                 android:id="@+id/btn_settings"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_marginHorizontal="1dp"
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_settings"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="5dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_settings" />
 
@@ -125,13 +138,14 @@
 
         <ImageView
             android:id="@+id/close_window"
-            android:layout_width="28dp"
+            android:layout_width="22dp"
             android:layout_height="30dp"
             android:layout_alignParentEnd="true"
             android:layout_centerVertical="true"
             android:background="?android:selectableItemBackgroundBorderless"
             android:contentDescription="@string/cd_close_window"
-            android:padding="5dp"
+            android:paddingHorizontal="2dp"
+            android:paddingVertical="5dp"
             android:scaleType="centerInside"
             android:src="@drawable/round_close" />
 
@@ -159,14 +173,14 @@
         android:layout_height="32dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingEnd="2dp">
+        android:paddingStart="3dp"
+        android:paddingEnd="1dp">
 
         <View
             android:id="@+id/turn_indicator"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:layout_marginEnd="4dp"
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:layout_marginEnd="2dp"
             android:background="@android:color/white" />
 
         <TextView
@@ -181,7 +195,7 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
-        <!-- Analysis mode buttons: Stockfish analysis + Play vs Stockfish on left, larger < > nav buttons -->
+        <!-- Analysis mode buttons: Stockfish analysis + Play vs Stockfish on left, balanced < > nav buttons -->
         <LinearLayout
             android:id="@+id/nav_buttons"
             android:layout_width="0dp"
@@ -197,7 +211,8 @@
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_toggle_engine"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_engine" />
 
@@ -208,24 +223,26 @@
                 android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_play_stockfish"
-                android:padding="5dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_play" />
 
             <View
                 android:layout_width="1dp"
                 android:layout_height="16dp"
-                android:layout_marginHorizontal="2dp"
+                android:layout_marginHorizontal="1dp"
                 android:background="#3A3835" />
 
             <ImageView
                 android:id="@+id/btn_nav_first"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_weight="0.9"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_nav_first"
-                android:padding="6dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_nav_first" />
 
@@ -233,10 +250,10 @@
                 android:id="@+id/btn_nav_prev"
                 android:layout_width="0dp"
                 android:layout_height="32dp"
-                android:layout_weight="1.45"
+                android:layout_weight="1.15"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_nav_prev"
-                android:padding="1dp"
+                android:padding="2dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_nav_prev" />
 
@@ -244,10 +261,10 @@
                 android:id="@+id/btn_nav_next"
                 android:layout_width="0dp"
                 android:layout_height="32dp"
-                android:layout_weight="1.45"
+                android:layout_weight="1.15"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_nav_next"
-                android:padding="1dp"
+                android:padding="2dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_nav_next" />
 
@@ -255,10 +272,11 @@
                 android:id="@+id/btn_nav_last"
                 android:layout_width="0dp"
                 android:layout_height="30dp"
-                android:layout_weight="0.9"
+                android:layout_weight="1"
                 android:background="?android:selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_nav_last"
-                android:padding="6dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="4dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_nav_last" />
 
@@ -333,11 +351,11 @@
 
         <ImageView
             android:id="@+id/btn_fullscreen"
-            android:layout_width="24dp"
+            android:layout_width="20dp"
             android:layout_height="30dp"
             android:background="?android:selectableItemBackgroundBorderless"
             android:contentDescription="@string/cd_toggle_fullscreen"
-            android:padding="4dp"
+            android:padding="2dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_fullscreen" />
 
@@ -354,12 +372,12 @@
 
         <ImageView
             android:id="@+id/resizeHandler"
-            android:layout_width="28dp"
+            android:layout_width="22dp"
             android:layout_height="30dp"
             android:alpha="0.7"
             android:background="?android:selectableItemBackgroundBorderless"
             android:contentDescription="@string/cd_resize_window"
-            android:padding="4dp"
+            android:padding="2dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_resize" />
 

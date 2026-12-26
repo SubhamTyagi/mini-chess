@@ -13,6 +13,7 @@ const val FLOATING_FOOTER_DP = 32
 const val FLOATING_MOVE_LIST_DP = 28
 const val FLOATING_ENGINE_BAR_DP = 24
 const val FLOATING_CHROME_HEIGHT_DP = FLOATING_HEADER_DP + FLOATING_FOOTER_DP
+const val MIN_FLOATING_BOARD_SIDE_DP = 210
 
 fun Context.dpToPx(dp: Int): Int {
     return (dp * resources.displayMetrics.density).roundToInt()
@@ -37,7 +38,7 @@ fun createLayoutParams(
         screenWidth,
         (screenHeight - chromeHeight - extraListHeight).coerceAtLeast(1)
     )
-    val minBoardSide = context.dpToPx(220).coerceAtMost(maxBoardSide)
+    val minBoardSide = context.dpToPx(MIN_FLOATING_BOARD_SIDE_DP).coerceAtMost(maxBoardSide)
     val defaultBoardSide = (screenWidth * 0.84f).toInt()
     val boardSide = (if (savedBoardSidePx > 0) savedBoardSidePx else defaultBoardSide)
         .coerceIn(minBoardSide, maxBoardSide)

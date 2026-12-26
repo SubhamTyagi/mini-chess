@@ -41,6 +41,7 @@
     <string name="cd_edit_board">Edit board</string>
     <string name="cd_apply_board">Apply board position</string>
     <string name="cd_import_export">Import PGN, FEN, or scan image</string>
+    <string name="cd_scan_screen">Scan chessboard on screen</string>
     <string name="cd_analyze_game_mode">Game analyzing mode</string>
     <string name="cd_reset_board">Reset board</string>
     <string name="cd_settings">Settings</string>
@@ -182,4 +183,16 @@
     <string name="analyzer_toast_read_failed">Could not read PGN file</string>
     <string name="analyzer_error_no_valid_games">No valid PGN games found.</string>
     <string name="analyzer_error_game_invalid">Game %1$d: %2$s</string>
+
+    <!-- Screen Capture & Crop -->
+    <string name="screen_capture_channel_name">Screen Capture</string>
+    <string name="screen_capture_notification_title">Scanning chessboard</string>
+    <string name="screen_capture_notification_text">Capturing screen once to select chessboard area</string>
+    <string name="screen_crop_hint">Drag corners or draw a box around the chessboard</string>
+    <string name="screen_crop_square">Square</string>
+    <string name="screen_crop_full">Full</string>
+    <string name="screen_crop_scan">Scan Board</string>
+    <string name="screen_capture_error">Could not capture screen</string>
+    <string name="screen_crop_error">Could not crop selected area</string>
+    <string name="screen_crop_image_cd">Captured screen</string>
 </resources>

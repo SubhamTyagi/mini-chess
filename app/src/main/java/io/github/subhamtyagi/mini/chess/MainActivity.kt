@@ -75,6 +75,7 @@ import io.github.subhamtyagi.mini.chess.ui.views.ChessAnalysisView
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_CHROME_HEIGHT_DP
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_ENGINE_BAR_DP
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_MOVE_LIST_DP
+import io.github.subhamtyagi.mini.chess.utils.MIN_FLOATING_BOARD_SIDE_DP
 import io.github.subhamtyagi.mini.chess.utils.OverlayLifecycleOwner
 import io.github.subhamtyagi.mini.chess.utils.createLayoutParams
 import io.github.subhamtyagi.mini.chess.utils.dpToPx
@@ -315,6 +316,7 @@ class MainActivity : AppCompatActivity() {
         val arrowButton = view.findViewById<ImageView>(R.id.btn_arrow)
         val editButton = view.findViewById<ImageView>(R.id.btn_edit)
         val fenPgnButton = view.findViewById<ImageView>(R.id.btn_fen_pgn)
+        val scanScreenButton = view.findViewById<ImageView>(R.id.btn_scan_screen)
         val analyzeGameButton = view.findViewById<ImageView>(R.id.btn_analyze_game)
         val resetButton = view.findViewById<ImageView>(R.id.btn_reset)
         val settingsButton = view.findViewById<ImageView>(R.id.btn_settings)
@@ -346,7 +348,7 @@ class MainActivity : AppCompatActivity() {
 
         val headerButtons = listOf(
             hideButton, flipButton, arrowButton, editButton,
-            fenPgnButton, analyzeGameButton, resetButton, settingsButton, closeButton
+            fenPgnButton, scanScreenButton, analyzeGameButton, resetButton, settingsButton, closeButton
         )
         val footerActionButtons = listOf(
             engineButton, playSfButton, navFirstButton, navLastButton,
@@ -463,42 +465,47 @@ class MainActivity : AppCompatActivity() {
                                 height = dpToPx(32)
                             }
                             val hBtnSize = dpToPx(30)
-                            val hPad = dpToPx(5)
+                            val hPadX = dpToPx(2)
+                            val hPadY = dpToPx(5)
                             hideButton.layoutParams = hideButton.layoutParams.apply {
-                                width = dpToPx(28)
+                                width = dpToPx(22)
                                 height = hBtnSize
                             }
                             closeButton.layoutParams = closeButton.layoutParams.apply {
-                                width = dpToPx(28)
+                                width = dpToPx(22)
                                 height = hBtnSize
                             }
                             headerButtons.forEach { btn ->
                                 btn.layoutParams = btn.layoutParams.apply { height = hBtnSize }
-                                btn.setPadding(hPad, hPad, hPad, hPad)
+                                btn.setPadding(hPadX, hPadY, hPadX, hPadY)
                                 btn.scaleType = ImageView.ScaleType.CENTER_INSIDE
                             }
                             val fBtnSize = dpToPx(30)
-                            val fPad = dpToPx(5)
+                            val fPadX = dpToPx(2)
+                            val fPadY = dpToPx(4)
                             footerActionButtons.forEach { btn ->
                                 btn.layoutParams = btn.layoutParams.apply { height = fBtnSize }
-                                btn.setPadding(fPad, fPad, fPad, fPad)
+                                btn.setPadding(fPadX, fPadY, fPadX, fPadY)
                                 btn.scaleType = ImageView.ScaleType.CENTER_INSIDE
                             }
-                            navFirstButton.setPadding(dpToPx(6), dpToPx(6), dpToPx(6), dpToPx(6))
-                            navLastButton.setPadding(dpToPx(6), dpToPx(6), dpToPx(6), dpToPx(6))
                             footerBigNavButtons.forEach { btn ->
                                 btn.layoutParams = btn.layoutParams.apply { height = dpToPx(32) }
-                                btn.setPadding(dpToPx(1), dpToPx(1), dpToPx(1), dpToPx(1))
+                                btn.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2))
                                 btn.scaleType = ImageView.ScaleType.FIT_CENTER
                             }
                             fullscreenButton.layoutParams = fullscreenButton.layoutParams.apply {
-                                width = dpToPx(24)
+                                width = dpToPx(20)
                                 height = dpToPx(30)
                             }
-                            fullscreenButton.setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4))
+                            fullscreenButton.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2))
                             fullscreenButton.scaleType = ImageView.ScaleType.CENTER_INSIDE
                             fullscreenButton.setImageResource(R.drawable.ic_fullscreen)
                             fullscreenButton.contentDescription = getString(R.string.cd_enter_fullscreen)
+                            resizeHandler.layoutParams = resizeHandler.layoutParams.apply {
+                                width = dpToPx(22)
+                                height = dpToPx(30)
+                            }
+                            resizeHandler.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2))
                             resizeHandler.visibility = View.VISIBLE
                             focusButton.visibility = View.GONE
                         }
@@ -611,7 +618,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         listOf(
                             hideButton, closeButton, resetButton,
-                            analyzeGameButton, navFirstButton, navPrevButton,
+                            scanScreenButton, analyzeGameButton, navFirstButton, navPrevButton,
                             navNextButton, navLastButton, takebackButton,
                             focusButton, resizeHandler
                         ).forEach { btn ->
@@ -922,6 +929,10 @@ class MainActivity : AppCompatActivity() {
             openGameAnalyzer(null)
         }
 
+        scanScreenButton.setOnClickListener {
+            openScreenScanner()
+        }
+
         focusButton.setOnClickListener {
             params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
             analysisGame.clearSelection()
@@ -985,6 +996,20 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
         }
+    }
+
+    private fun openScreenScanner() {
+        stockfishController.pause()
+        detachAndDestroyFloatingView()
+        isWindowHidden = true
+        awaitingOcrResult = true
+        getSharedPreferences(PositionOcrActivity.HANDOFF_PREFS, MODE_PRIVATE)
+            .edit()
+            .remove(PositionOcrActivity.KEY_PENDING_FEN)
+            .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
+            .commit()
+        val intent = Intent(this, ScreenCropActivity::class.java)
+        positionOcrLauncher.launch(intent)
     }
 
     private fun openGameAnalyzer(initialPgn: String?) {
@@ -1116,7 +1141,7 @@ class MainActivity : AppCompatActivity() {
             screenWidth,
             (screenHeight - chromeH - minPanelH).coerceAtLeast(1)
         )
-        val minBoardSide = dpToPx(220).coerceAtMost(maxBoardSide)
+        val minBoardSide = dpToPx(MIN_FLOATING_BOARD_SIDE_DP).coerceAtMost(maxBoardSide)
 
         // Width always equals the square board side (zero side black space).
         lp.width = lp.width.coerceIn(minBoardSide, maxBoardSide)
@@ -1243,7 +1268,7 @@ class MainActivity : AppCompatActivity() {
                             screenWidth,
                             (screenHeight - chromeH - minPanelH).coerceAtLeast(1)
                         )
-                        val minSide = dpToPx(220).coerceAtMost(maxSide)
+                        val minSide = dpToPx(MIN_FLOATING_BOARD_SIDE_DP).coerceAtMost(maxSide)
 
                         val isEditing = analysisGame.activePanel == OverlayPanel.EDITOR
                         if (!isEditing) {
