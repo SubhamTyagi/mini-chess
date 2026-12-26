@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -143,7 +144,7 @@ fun GameAnalyzerScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_nav_prev),
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.common_back),
                         colorFilter = ColorFilter.tint(AnalyzerText),
                         modifier = Modifier.size(22.dp)
                     )
@@ -153,7 +154,7 @@ fun GameAnalyzerScreen(
                     val activeEntry = games.getOrNull(currentGameIndex)
                     val title = activeEntry?.title
                         ?: game.headers["White"]?.let { w -> "$w – ${game.headers["Black"] ?: "?"}" }
-                        ?: "Game Analysing Mode"
+                        ?: stringResource(R.string.analyzer_title)
                     Text(
                         text = title,
                         color = AnalyzerText,
@@ -162,9 +163,13 @@ fun GameAnalyzerScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val gameCounterText = if (games.isNotEmpty() && currentGameIndex in games.indices) {
+                        stringResource(R.string.analyzer_game_counter, currentGameIndex + 1, games.size)
+                    } else null
+                    val emptySubtitle = stringResource(R.string.analyzer_empty_subtitle)
                     val sub = buildString {
-                        if (games.isNotEmpty() && currentGameIndex in games.indices) {
-                            append("Game ${currentGameIndex + 1}/${games.size}")
+                        if (gameCounterText != null) {
+                            append(gameCounterText)
                             activeEntry?.subtitle?.takeIf { it.isNotBlank() }?.let {
                                 append(" • ")
                                 append(it)
@@ -172,7 +177,7 @@ fun GameAnalyzerScreen(
                         } else if (!sourceName.isNullOrBlank()) {
                             append(sourceName)
                         } else {
-                            append("Tap Games to open an annotated .pgn file")
+                            append(emptySubtitle)
                         }
                     }
                     Text(
@@ -181,6 +186,20 @@ fun GameAnalyzerScreen(
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { game.flipBoard() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_flip),
+                        contentDescription = stringResource(R.string.cd_flip_board),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -251,7 +270,7 @@ fun GameAnalyzerScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "Book",
+                                text = stringResource(R.string.analyzer_book),
                                 color = if (showExplorer) AnalyzerOnAccent else AnalyzerAccent,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
@@ -265,9 +284,9 @@ fun GameAnalyzerScreen(
                             val scanLabel = when {
                                 game.isScanningGame -> {
                                     val p = game.scanProgress
-                                    if (p != null) "${p.first}/${p.second}" else "Stop"
+                                    if (p != null) "${p.first}/${p.second}" else stringResource(R.string.common_stop)
                                 }
-                                else -> "Scan"
+                                else -> stringResource(R.string.common_scan)
                             }
                             Text(
                                 text = scanLabel,
@@ -357,7 +376,7 @@ fun GameAnalyzerScreen(
             ) {
                 AnalyzerActionButton(
                     iconRes = R.drawable.ic_nav_prev,
-                    contentDescription = "Previous move",
+                    contentDescription = stringResource(R.string.cd_nav_prev),
                     iconSize = 34,
                     enabled = game.canGoBack,
                     active = false,
@@ -369,7 +388,7 @@ fun GameAnalyzerScreen(
 
                 AnalyzerActionButton(
                     iconRes = R.drawable.ic_nav_next,
-                    contentDescription = "Next move",
+                    contentDescription = stringResource(R.string.cd_nav_next),
                     iconSize = 34,
                     enabled = game.canGoForward,
                     active = false,
@@ -381,7 +400,7 @@ fun GameAnalyzerScreen(
 
                 AnalyzerActionButton(
                     iconRes = R.drawable.ic_engine,
-                    contentDescription = "Toggle Stockfish analysis",
+                    contentDescription = stringResource(R.string.cd_toggle_engine),
                     iconSize = 24,
                     enabled = true,
                     active = settings.engineEnabled,
@@ -393,7 +412,7 @@ fun GameAnalyzerScreen(
 
                 AnalyzerActionButton(
                     iconRes = R.drawable.ic_games_list,
-                    contentDescription = "Show games in PGN file",
+                    contentDescription = stringResource(R.string.cd_show_games),
                     iconSize = 24,
                     enabled = true,
                     active = showGamesPicker,
@@ -515,20 +534,20 @@ private fun AnalyzerEngineBar(
         ) {
             when {
                 game.engineState == EngineState.ERROR -> Text(
-                    text = game.engineError ?: "Engine error",
+                    text = game.engineError ?: stringResource(R.string.engine_error),
                     color = AnalyzerError,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 game.engineState == EngineState.STARTING -> Text(
-                    text = "Starting Stockfish 18…",
+                    text = stringResource(R.string.engine_starting_full),
                     color = AnalyzerAccent,
                     fontSize = 11.sp,
                     maxLines = 1
                 )
                 topLine == null -> Text(
-                    text = if (game.gameStatus().isGameOver) game.gameStatus().label else "Analyzing…",
+                    text = if (game.gameStatus().isGameOver) game.gameStatus().label else stringResource(R.string.engine_analyzing),
                     color = AnalyzerMuted,
                     fontSize = 11.sp,
                     maxLines = 1
@@ -600,7 +619,7 @@ private fun TempMovesStrip(game: AnalysisGame) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
-            text = "Temp",
+            text = stringResource(R.string.temp_badge),
             color = Color(0xFFFFB74D),
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
@@ -647,7 +666,7 @@ private fun TempMovesStrip(game: AnalysisGame) {
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_undo),
-                contentDescription = "Delete temporary move",
+                contentDescription = stringResource(R.string.cd_delete_temp_move),
                 colorFilter = ColorFilter.tint(AnalyzerText),
                 modifier = Modifier.size(16.dp)
             )
@@ -812,14 +831,18 @@ private fun AnnotatedMoveListPanel(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = if (hasGames) "No moves in this game." else "Import an annotated .pgn file to start studying.",
+                        text = if (hasGames) {
+                            stringResource(R.string.analyzer_no_moves)
+                        } else {
+                            stringResource(R.string.analyzer_import_hint)
+                        },
                         color = AnalyzerMuted,
                         fontSize = 13.sp,
                         fontStyle = FontStyle.Italic
                     )
                     if (!hasGames) {
                         Text(
-                            text = "Open .pgn File",
+                            text = stringResource(R.string.analyzer_open_pgn),
                             color = AnalyzerOnAccent,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -957,10 +980,11 @@ private fun GamesPickerOverlay(
         }
     }
 
+    val scrimColor = if (LocalAppTheme.current.isDark) Color(0xE6100F0D) else Color(0xCCECE8DF)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE6100F0D))
+            .background(scrimColor)
             .padding(12.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -980,7 +1004,11 @@ private fun GamesPickerOverlay(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (games.isEmpty()) "Load PGN Games" else "Games (${games.size})",
+                        text = if (games.isEmpty()) {
+                            stringResource(R.string.analyzer_load_games_title)
+                        } else {
+                            stringResource(R.string.analyzer_games_count, games.size)
+                        },
                         color = AnalyzerText,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -996,7 +1024,7 @@ private fun GamesPickerOverlay(
                     }
                 }
                 Text(
-                    text = "Close",
+                    text = stringResource(R.string.common_close),
                     color = AnalyzerText,
                     fontSize = 12.sp,
                     modifier = Modifier
@@ -1012,7 +1040,7 @@ private fun GamesPickerOverlay(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Open .pgn File",
+                    text = stringResource(R.string.analyzer_open_pgn),
                     color = AnalyzerOnAccent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -1023,7 +1051,7 @@ private fun GamesPickerOverlay(
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 )
                 Text(
-                    text = "Paste PGN",
+                    text = stringResource(R.string.analyzer_paste_pgn),
                     color = AnalyzerText,
                     fontSize = 12.sp,
                     modifier = Modifier
@@ -1034,7 +1062,7 @@ private fun GamesPickerOverlay(
                             val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }
                                 ?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
                             if (text.isNullOrBlank()) {
-                                pasteFeedback = "Clipboard is empty"
+                                pasteFeedback = context.getString(R.string.import_clipboard_empty)
                             } else {
                                 pasteFeedback = null
                                 onPastePgn(text)
@@ -1058,7 +1086,11 @@ private fun GamesPickerOverlay(
                         .padding(horizontal = 10.dp, vertical = 7.dp)
                 ) {
                     if (query.isEmpty()) {
-                        Text(text = "Search player, event, year…", color = AnalyzerMuted, fontSize = 12.sp)
+                        Text(
+                            text = stringResource(R.string.analyzer_search_hint),
+                            color = AnalyzerMuted,
+                            fontSize = 12.sp
+                        )
                     }
                     BasicTextField(
                         value = query,
@@ -1083,7 +1115,11 @@ private fun GamesPickerOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (games.isEmpty()) "No PGN loaded yet." else "No matching games.",
+                        text = if (games.isEmpty()) {
+                            stringResource(R.string.analyzer_no_pgn_loaded)
+                        } else {
+                            stringResource(R.string.analyzer_no_matching_games)
+                        },
                         color = AnalyzerMuted,
                         fontSize = 12.sp
                     )
@@ -1139,7 +1175,7 @@ private fun GamesPickerOverlay(
                             }
                             if (entry.hasComments) {
                                 Text(
-                                    text = "notes",
+                                    text = stringResource(R.string.analyzer_notes_badge),
                                     color = AnalyzerComment,
                                     fontSize = 9.sp,
                                     modifier = Modifier

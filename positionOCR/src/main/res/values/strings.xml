@@ -1,0 +1,27 @@
+<resources>
+    <string name="ocr_title">Scan Image</string>
+    <string name="ocr_choose_image">Choose Image</string>
+    <string name="ocr_take_photo">Take Photo</string>
+    <string name="ocr_mode_label">Mode:</string>
+    <string name="ocr_mode_corners">Corners</string>
+    <string name="ocr_mode_contour">Contour</string>
+    <string name="ocr_empty_hint">Pick a chessboard photo or take one with the camera.</string>
+    <string name="ocr_drag_corners_hint">Drag corners to align board edges, then tap Scan Again</string>
+    <string name="ocr_scan_again">Scan Again</string>
+    <string name="ocr_cropped_board">Cropped Board</string>
+    <string name="ocr_cropped_board_cd">Cropped chessboard</string>
+    <string name="ocr_detected_board">Detected Board</string>
+    <string name="ocr_detected_fen_label">Detected FEN (editable)</string>
+    <string name="ocr_side_to_move">Side to move:</string>
+    <string name="ocr_white">White</string>
+    <string name="ocr_black">Black</string>
+    <string name="ocr_image_bottom">Image bottom:</string>
+    <string name="ocr_black_rotated">Black (180°)</string>
+    <string name="ocr_rotated_hint">Board rotated 180° so White moves up and Black moves down.</string>
+    <string name="ocr_cancel">Cancel</string>
+    <string name="ocr_use_fen">Use FEN</string>
+    <string name="ocr_selected_image_cd">Selected chessboard image</string>
+    <string name="ocr_error_open_camera">Could not open camera: %1$s</string>
+    <string name="ocr_error_load_image">Could not load selected image</string>
+    <string name="ocr_error_no_fen">No FEN to import</string>
+</resources>

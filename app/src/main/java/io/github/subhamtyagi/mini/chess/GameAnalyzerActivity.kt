@@ -49,7 +49,7 @@ class GameAnalyzerActivity : AppCompatActivity() {
             } catch (_: SecurityException) {
                 // Provider may not support persistable permissions; still works for current session.
             }
-            val displayName = resolveDisplayName(uri) ?: "PGN file"
+            val displayName = resolveDisplayName(uri) ?: getString(R.string.analyzer_pgn_file)
             sessionStore.saveAnalyzerUri(uri.toString(), displayName)
             loadPgnFromUri(uri, labelOverride = displayName, restorePosition = false)
         }
@@ -62,8 +62,9 @@ class GameAnalyzerActivity : AppCompatActivity() {
 
         val initialPgn = intent?.getStringExtra(EXTRA_INITIAL_PGN)
         if (!initialPgn.isNullOrBlank()) {
-            sessionStore.saveAnalyzerPgnCopy(initialPgn, "Imported PGN")
-            loadPgnText(initialPgn, label = "Imported PGN", restorePosition = false)
+            val label = getString(R.string.analyzer_imported_pgn)
+            sessionStore.saveAnalyzerPgnCopy(initialPgn, label)
+            loadPgnText(initialPgn, label = label, restorePosition = false)
         } else {
             restoreLastAnalyzerSession()
         }
@@ -119,8 +120,9 @@ class GameAnalyzerActivity : AppCompatActivity() {
                         sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName)
                     },
                     onPastePgn = { pasted ->
-                        sessionStore.saveAnalyzerPgnCopy(pasted, "Pasted PGN")
-                        loadPgnText(pasted, label = "Pasted PGN", restorePosition = false)
+                        val label = getString(R.string.analyzer_pasted_pgn)
+                        sessionStore.saveAnalyzerPgnCopy(pasted, label)
+                        loadPgnText(pasted, label = label, restorePosition = false)
                     },
                     onToggleEngine = {
                         boardSettings.updateEngineEnabled(!boardSettings.engineEnabled)
@@ -199,16 +201,19 @@ class GameAnalyzerActivity : AppCompatActivity() {
             val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             if (content.isNullOrBlank()) {
                 if (!silent) {
-                    loadError = "Selected PGN file is empty."
+                    loadError = getString(R.string.analyzer_error_empty_file)
                 }
                 return false
             }
-            val displayName = labelOverride ?: resolveDisplayName(uri) ?: "PGN file"
+            val displayName = labelOverride ?: resolveDisplayName(uri) ?: getString(R.string.analyzer_pgn_file)
             loadPgnText(content, label = displayName, restorePosition = restorePosition)
         } catch (e: Exception) {
             if (!silent) {
-                loadError = "Could not read PGN file: ${e.message ?: "unknown error"}"
-                Toast.makeText(this, "Could not read PGN file", Toast.LENGTH_SHORT).show()
+                loadError = getString(
+                    R.string.analyzer_error_read_file,
+                    e.message ?: getString(R.string.common_unknown)
+                )
+                Toast.makeText(this, getString(R.string.analyzer_toast_read_failed), Toast.LENGTH_SHORT).show()
             }
             false
         }
@@ -217,7 +222,7 @@ class GameAnalyzerActivity : AppCompatActivity() {
     private fun loadPgnText(rawPgn: String, label: String, restorePosition: Boolean): Boolean {
         val entries = PgnParser.splitGames(rawPgn)
         if (entries.isEmpty()) {
-            loadError = "No valid PGN games found."
+            loadError = getString(R.string.analyzer_error_no_valid_games)
             return false
         }
         pgnGames = entries
@@ -249,7 +254,11 @@ class GameAnalyzerActivity : AppCompatActivity() {
             }
         }.onFailure { err ->
             currentGameIndex = entry.index
-            loadError = "Game ${entry.index + 1}: ${err.message ?: "invalid PGN"}"
+            loadError = getString(
+                R.string.analyzer_error_game_invalid,
+                entry.index + 1,
+                err.message ?: getString(R.string.import_invalid_pgn)
+            )
         }
     }
 

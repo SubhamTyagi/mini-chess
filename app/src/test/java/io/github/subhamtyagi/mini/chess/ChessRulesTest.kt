@@ -14,6 +14,8 @@ import io.github.subhamtyagi.mini.chess.chess.engine.NodeEval
 import io.github.subhamtyagi.mini.chess.chess.PieceColor
 import io.github.subhamtyagi.mini.chess.chess.PieceType
 import io.github.subhamtyagi.mini.chess.chess.Square
+import io.github.subhamtyagi.mini.chess.ui.views.ImportFormat
+import io.github.subhamtyagi.mini.chess.ui.views.detectImportFormat
 import io.github.subhamtyagi.mini.chess.ui.views.pointerOffsetToSquare
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -565,5 +567,26 @@ class ChessRulesTest {
         )
         assertEquals(MoveQuality.MISTAKE, blackMistake?.quality)
         assertEquals("c5", blackMistake?.bestMoveSan)
+    }
+
+    @Test
+    fun detectImportFormatAutoDetectsFenPgnAndEmpty() {
+        assertEquals(ImportFormat.EMPTY, detectImportFormat("   "))
+        assertEquals(
+            ImportFormat.FEN,
+            detectImportFormat("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
+        )
+        assertEquals(
+            ImportFormat.FEN,
+            detectImportFormat("k6R/8/8/3Q4/8/8/8/7K w - - 0 1")
+        )
+        assertEquals(
+            ImportFormat.PGN,
+            detectImportFormat("1. e4 e5 2. Nf3 Nc6 *")
+        )
+        assertEquals(
+            ImportFormat.PGN,
+            detectImportFormat("[Event \"Test\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. d4 d5 1/2-1/2")
+        )
     }
 }

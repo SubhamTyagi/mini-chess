@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -83,6 +84,7 @@ import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.BoardTheme
 import io.github.subhamtyagi.mini.chess.chess.AppTheme
+import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
 import io.github.subhamtyagi.mini.chess.chess.MoveAnimationType
 import io.github.subhamtyagi.mini.chess.chess.MoveNode
@@ -97,6 +99,8 @@ import io.github.subhamtyagi.mini.chess.chess.engine.GameMode
 import io.github.subhamtyagi.mini.chess.chess.engine.MoveQuality
 import io.github.subhamtyagi.mini.chess.chess.engine.PlaySideChoice
 import io.github.subhamtyagi.mini.chess.chess.engine.PlayTimeControlMode
+import io.github.subhamtyagi.mini.chess.chess.engine.ResourceMonitor
+import io.github.subhamtyagi.mini.chess.chess.engine.ResourceSnapshot
 import io.github.subhamtyagi.mini.chess.ui.theme.LocalAppTheme
 
 private val PanelBg: Color @Composable get() = LocalAppTheme.current.bg
@@ -109,6 +113,8 @@ private val ActiveMoveBg: Color @Composable get() = LocalAppTheme.current.active
 private val TextPrimary: Color @Composable get() = LocalAppTheme.current.textPrimary
 private val TextMuted: Color @Composable get() = LocalAppTheme.current.textMuted
 private val CommentColor: Color @Composable get() = LocalAppTheme.current.comment
+private val ModalScrimColor: Color
+    @Composable get() = if (LocalAppTheme.current.isDark) Color(0xE6141311) else Color(0xCCECE8DF)
 private val ErrorColor = Color(0xFFFF6B6B)
 private val SuccessColor = Color(0xFF69DB7C)
 
@@ -119,7 +125,9 @@ fun ChessAnalysisView(
     onRequestFocus: (Boolean) -> Unit,
     onStartPlay: (PlaySideChoice, Boolean) -> Unit = { _, _ -> },
     onOpenGameAnalyzer: (String?) -> Unit = {},
+    onImportFenFromImage: () -> Unit = {},
     onScanGame: () -> Unit = {},
+    resourceMonitor: ResourceMonitor? = null,
     isFocusMode: Boolean = false,
     onExitFocus: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -128,7 +136,7 @@ fun ChessAnalysisView(
     val treeVersion = game.treeVersion
     val isEditing = game.activePanel == OverlayPanel.EDITOR
     val activePosition = if (isEditing) game.editorPosition else game.currentPosition
-    val captured = remember(game.currentNode, treeVersion) { game.capturedSummary() }
+    val captured = remember(game.activeNode, treeVersion) { game.capturedSummary() }
     val showEngineBar = !isEditing && (
         game.gameMode == GameMode.PLAY_VS_ENGINE ||
             (settings.engineEnabled && settings.showEngineLines)
@@ -234,7 +242,7 @@ fun ChessAnalysisView(
                         }
                         Image(
                             painter = painterResource(id = R.drawable.ic_nav_prev),
-                            contentDescription = "Previous move",
+                            contentDescription = stringResource(R.string.cd_nav_prev),
                             colorFilter = ColorFilter.tint(
                                 if (game.canGoBack) Color(0xFFEEEEEE) else Color(0x55AAAAAA)
                             ),
@@ -246,7 +254,7 @@ fun ChessAnalysisView(
                         )
                         Image(
                             painter = painterResource(id = R.drawable.ic_nav_next),
-                            contentDescription = "Next move",
+                            contentDescription = stringResource(R.string.cd_nav_next),
                             colorFilter = ColorFilter.tint(
                                 if (game.canGoForward) Color(0xFFEEEEEE) else Color(0x55AAAAAA)
                             ),
@@ -264,7 +272,7 @@ fun ChessAnalysisView(
                         )
                         Image(
                             painter = painterResource(id = R.drawable.ic_focus_exit),
-                            contentDescription = "Exit focus mode",
+                            contentDescription = stringResource(R.string.cd_exit_focus_mode),
                             colorFilter = ColorFilter.tint(AccentCyan),
                             modifier = Modifier
                                 .size(34.dp)
@@ -356,14 +364,14 @@ fun ChessAnalysisView(
                                 game = game,
                                 captured = captured
                             )
-                            val activeEval = remember(game.currentNode, game.nodeEvals) {
-                                game.evalResultFor(game.currentNode)
+                            val activeEval = remember(game.activeNode, game.nodeEvals) {
+                                game.evalResultFor(game.activeNode)
                             }
-                            if (activeEval != null && game.currentNode.move != null &&
+                            if (activeEval != null && game.activeNode.move != null &&
                                 activeEval.quality != MoveQuality.GOOD
                             ) {
                                 MoveEvalDetailBanner(
-                                    moveSan = game.currentNode.san,
+                                    moveSan = game.activeNode.san,
                                     eval = activeEval,
                                     onPlayBest = { uci -> game.playMoveFromUci(uci) }
                                 )
@@ -404,6 +412,7 @@ fun ChessAnalysisView(
                 game = game,
                 onRequestFocus = onRequestFocus,
                 onOpenGameAnalyzer = onOpenGameAnalyzer,
+                onImportFenFromImage = onImportFenFromImage,
                 onDismiss = {
                     onRequestFocus(false)
                     game.activePanel = OverlayPanel.NONE
@@ -436,6 +445,20 @@ fun ChessAnalysisView(
                 settings = settings,
                 onStart = onStartPlay,
                 onCancel = { game.activePanel = OverlayPanel.NONE }
+            )
+        }
+
+        // In-overlay CPU & battery usage monitor (Play vs Stockfish)
+        AnimatedVisibility(
+            visible = game.activePanel == OverlayPanel.RESOURCE_STATS,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140))
+        ) {
+            ResourceStatsOverlay(
+                game = game,
+                settings = settings,
+                monitor = resourceMonitor,
+                onDismiss = { game.activePanel = OverlayPanel.NONE }
             )
         }
     }
@@ -502,7 +525,7 @@ private fun MoveListPanel(
             if (tokens.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = "Moves appear here…",
+                        text = stringResource(R.string.moves_placeholder),
                         color = TextMuted,
                         fontSize = 10.sp,
                         maxLines = 1,
@@ -568,7 +591,7 @@ private fun MoveListPanel(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_promote),
-                    contentDescription = "Promote variation",
+                    contentDescription = stringResource(R.string.cd_promote_variation),
                     colorFilter = ColorFilter.tint(AccentCyan),
                     modifier = Modifier.size(16.dp)
                 )
@@ -585,7 +608,7 @@ private fun MoveListPanel(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_undo),
-                    contentDescription = "Undo move",
+                    contentDescription = stringResource(R.string.cd_undo_move),
                     colorFilter = ColorFilter.tint(ErrorColor),
                     modifier = Modifier.size(16.dp)
                 )
@@ -638,7 +661,7 @@ private fun FullScreenMoveListPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Moves",
+                text = stringResource(R.string.moves_header),
                 color = TextMuted,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
@@ -657,9 +680,9 @@ private fun FullScreenMoveListPanel(
             val scanLabel = when {
                 game.isScanningGame -> {
                     val p = game.scanProgress
-                    if (p != null) "Stop ${p.first}/${p.second}" else "Stop"
+                    if (p != null) stringResource(R.string.stop_with_progress, p.first, p.second) else stringResource(R.string.common_stop)
                 }
-                else -> "Scan"
+                else -> stringResource(R.string.common_scan)
             }
             Text(
                 text = scanLabel,
@@ -695,7 +718,7 @@ private fun FullScreenMoveListPanel(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_promote),
-                        contentDescription = "Promote variation",
+                        contentDescription = stringResource(R.string.cd_promote_variation),
                         colorFilter = ColorFilter.tint(AccentCyan),
                         modifier = Modifier.size(18.dp)
                     )
@@ -712,7 +735,7 @@ private fun FullScreenMoveListPanel(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_undo),
-                        contentDescription = "Undo move",
+                        contentDescription = stringResource(R.string.cd_undo_move),
                         colorFilter = ColorFilter.tint(ErrorColor),
                         modifier = Modifier.size(18.dp)
                     )
@@ -728,7 +751,7 @@ private fun FullScreenMoveListPanel(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Play a move or tap PGN/FEN to import a game.",
+                    text = stringResource(R.string.moves_empty_fullscreen),
                     color = TextMuted,
                     fontSize = 13.sp,
                     fontStyle = FontStyle.Italic
@@ -926,7 +949,7 @@ private fun BoardEditorPanel(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_eraser),
-                    contentDescription = "Erase piece",
+                    contentDescription = stringResource(R.string.cd_erase_piece),
                     colorFilter = ColorFilter.tint(if (game.editorBrush == null) Color.Black else TextPrimary),
                     modifier = Modifier.fillMaxSize()
                 )
@@ -994,11 +1017,11 @@ private fun BoardEditorPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            ToolbarChip(label = "Start", active = false, onClick = game::editorLoadStart)
-            ToolbarChip(label = "Clear", active = false, onClick = game::editorClearBoard)
+            ToolbarChip(label = stringResource(R.string.common_start), active = false, onClick = game::editorLoadStart)
+            ToolbarChip(label = stringResource(R.string.common_clear), active = false, onClick = game::editorClearBoard)
             Spacer(modifier = Modifier.weight(1f))
-            ToolbarChip(label = "Cancel", active = false, onClick = game::closeEditor)
-            ToolbarChip(label = "Apply", active = true, onClick = { game.applyEditorPosition() })
+            ToolbarChip(label = stringResource(R.string.common_cancel), active = false, onClick = game::closeEditor)
+            ToolbarChip(label = stringResource(R.string.common_apply), active = true, onClick = { game.applyEditorPosition() })
         }
 
         game.editorError?.let { err ->
@@ -1091,13 +1114,17 @@ private fun EngineStrip(
                     game.engineState != EngineState.ERROR &&
                     !isStarting
                 val dotCount = rememberThinkingDots(active = isEngineThinking || isStarting)
-                val sideLabel = if (game.currentPosition.sideToMove == PieceColor.WHITE) "White" else "Black"
+                val sideLabel = if (game.currentPosition.sideToMove == PieceColor.WHITE) {
+                    stringResource(R.string.common_white)
+                } else {
+                    stringResource(R.string.common_black)
+                }
                 val statusText = when {
                     status.isGameOver -> status.label
-                    isStarting -> "Starting SF${".".repeat(dotCount)}"
-                    game.engineState == EngineState.ERROR -> game.engineError ?: "Engine error"
-                    isEngineThinking -> "$sideLabel thinking${".".repeat(dotCount)}"
-                    else -> "$sideLabel to move"
+                    isStarting -> stringResource(R.string.engine_starting, ".".repeat(dotCount))
+                    game.engineState == EngineState.ERROR -> game.engineError ?: stringResource(R.string.engine_error)
+                    isEngineThinking -> stringResource(R.string.engine_thinking, sideLabel, ".".repeat(dotCount))
+                    else -> stringResource(R.string.engine_to_move, sideLabel)
                 }
                 Text(
                     text = statusText,
@@ -1130,7 +1157,7 @@ private fun EngineStrip(
                 when {
                     game.engineState == EngineState.ERROR -> {
                         Text(
-                            text = game.engineError ?: "Stockfish error",
+                            text = game.engineError ?: stringResource(R.string.engine_error),
                             color = ErrorColor,
                             fontSize = 10.sp,
                             maxLines = 1,
@@ -1139,7 +1166,7 @@ private fun EngineStrip(
                     }
                     game.engineState == EngineState.STARTING -> {
                         Text(
-                            text = "Starting Stockfish 18…",
+                            text = stringResource(R.string.engine_starting_full),
                             color = AccentCyan,
                             fontSize = 10.sp,
                             maxLines = 1
@@ -1149,7 +1176,11 @@ private fun EngineStrip(
                         val status = game.gameStatus()
                         val dots = rememberThinkingDots(active = !status.isGameOver)
                         Text(
-                            text = if (status.isGameOver) status.label else "Analyzing${".".repeat(dots)}",
+                            text = if (status.isGameOver) {
+                                status.label
+                            } else {
+                                stringResource(R.string.engine_analyzing_dots, ".".repeat(dots))
+                            },
                             color = TextMuted,
                             fontSize = 10.sp,
                             maxLines = 1
@@ -1212,7 +1243,7 @@ private fun PlaySetupOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE6141311))
+            .background(ModalScrimColor)
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1231,12 +1262,12 @@ private fun PlaySetupOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Play vs Stockfish",
+                    text = stringResource(R.string.play_vs_stockfish),
                     color = TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
-                ToolbarChip(label = "Cancel", active = false, onClick = onCancel)
+                ToolbarChip(label = stringResource(R.string.common_cancel), active = false, onClick = onCancel)
             }
 
             Column(
@@ -1246,7 +1277,7 @@ private fun PlaySetupOverlay(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(text = "Your Side", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.play_your_side), color = TextMuted, fontSize = 10.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PlaySideChoice.entries.forEach { choice ->
                         ToolbarChip(
@@ -1257,24 +1288,24 @@ private fun PlaySetupOverlay(
                     }
                 }
 
-                Text(text = "Strength Mode", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.play_strength_mode), color = TextMuted, fontSize = 10.sp)
                 EngineStrengthSelector(settings = settings)
 
-                Text(text = "Time Control", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.play_time_control), color = TextMuted, fontSize = 10.sp)
                 PlayTimeControlSelector(settings = settings)
 
-                Text(text = "Threads / Hash Memory", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.play_threads_hash), color = TextMuted, fontSize = 10.sp)
                 EngineResourceSelectors(settings = settings)
 
-                Text(text = "Start From", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.play_start_from), color = TextMuted, fontSize = 10.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ToolbarChip(
-                        label = "New Game",
+                        label = stringResource(R.string.play_new_game),
                         active = !fromCurrent,
                         onClick = { fromCurrent = false }
                     )
                     ToolbarChip(
-                        label = "Current Position",
+                        label = stringResource(R.string.play_current_position),
                         active = fromCurrent,
                         onClick = { fromCurrent = true }
                     )
@@ -1286,7 +1317,7 @@ private fun PlaySetupOverlay(
                 horizontalArrangement = Arrangement.End
             ) {
                 ToolbarChip(
-                    label = "Start Game",
+                    label = stringResource(R.string.play_start_game),
                     active = true,
                     onClick = { onStart(sideChoice, fromCurrent) }
                 )
@@ -1306,7 +1337,7 @@ private fun SettingsOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE6141311))
+            .background(ModalScrimColor)
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1325,12 +1356,12 @@ private fun SettingsOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Settings",
+                    text = stringResource(R.string.settings_title),
                     color = TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
-                ToolbarChip(label = "Done", active = true, onClick = onDismiss)
+                ToolbarChip(label = stringResource(R.string.common_done), active = true, onClick = onDismiss)
             }
 
             Column(
@@ -1341,7 +1372,7 @@ private fun SettingsOverlay(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "App Theme",
+                    text = stringResource(R.string.settings_app_theme),
                     color = TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -1390,7 +1421,7 @@ private fun SettingsOverlay(
                 }
 
                 Text(
-                    text = "Board Theme",
+                    text = stringResource(R.string.settings_board_theme),
                     color = TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -1439,34 +1470,29 @@ private fun SettingsOverlay(
                 }
 
                 SettingToggleRow(
-                    label = "Show coordinates",
+                    label = stringResource(R.string.settings_show_coords),
                     checked = settings.showCoordinates,
                     onCheckedChange = settings::updateShowCoordinates
                 )
                 SettingToggleRow(
-                    label = "Show move list",
+                    label = stringResource(R.string.settings_show_move_list),
                     checked = settings.showMoveList,
                     onCheckedChange = settings::updateShowMoveList
                 )
                 SettingToggleRow(
-                    label = "Highlight last move",
+                    label = stringResource(R.string.settings_highlight_last_move),
                     checked = settings.highlightLastMove,
                     onCheckedChange = settings::updateHighlightLastMove
                 )
                 SettingToggleRow(
-                    label = "Show legal move dots",
+                    label = stringResource(R.string.settings_show_legal_dots),
                     checked = settings.showLegalMoves,
                     onCheckedChange = settings::updateShowLegalMoves
                 )
                 SettingToggleRow(
-                    label = "Show turn indicator",
+                    label = stringResource(R.string.settings_show_turn_indicator),
                     checked = settings.showTurnIndicator,
                     onCheckedChange = settings::updateShowTurnIndicator
-                )
-                SettingToggleRow(
-                    label = "Full screen window",
-                    checked = settings.fullScreenWindow,
-                    onCheckedChange = settings::updateFullScreenWindow
                 )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1475,7 +1501,7 @@ private fun SettingsOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Floating window opacity",
+                            text = stringResource(R.string.settings_window_opacity),
                             color = TextPrimary,
                             fontSize = 11.sp
                         )
@@ -1500,7 +1526,7 @@ private fun SettingsOverlay(
                 }
 
                 Text(
-                    text = "Move Animation",
+                    text = stringResource(R.string.settings_move_animation),
                     color = TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -1521,7 +1547,7 @@ private fun SettingsOverlay(
                 }
 
                 Text(
-                    text = "Arrow Color (long-press arrow icon clears)",
+                    text = stringResource(R.string.settings_arrow_color),
                     color = TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -1573,7 +1599,7 @@ private fun SettingsOverlay(
                     }
                     if (hasAnnotations) {
                         ToolbarChip(
-                            label = "Clear",
+                            label = stringResource(R.string.common_clear),
                             active = false,
                             onClick = onClearAnnotations
                         )
@@ -1582,38 +1608,38 @@ private fun SettingsOverlay(
 
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Stockfish 18 Engine",
+                    text = stringResource(R.string.settings_engine_section),
                     color = AccentCyan,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
                 ToolbarChip(
-                    label = "Play vs Stockfish",
+                    label = stringResource(R.string.play_vs_stockfish),
                     active = true,
                     onClick = onOpenPlaySetup
                 )
                 SettingToggleRow(
-                    label = "Live position analysis",
+                    label = stringResource(R.string.settings_live_analysis),
                     checked = settings.engineEnabled,
                     onCheckedChange = settings::updateEngineEnabled
                 )
                 SettingToggleRow(
-                    label = "Show eval bar",
+                    label = stringResource(R.string.settings_show_eval_bar),
                     checked = settings.showEvalBar,
                     onCheckedChange = settings::updateShowEvalBar
                 )
                 SettingToggleRow(
-                    label = "Show best-move arrow",
+                    label = stringResource(R.string.settings_show_best_arrow),
                     checked = settings.showEngineArrow,
                     onCheckedChange = settings::updateShowEngineArrow
                 )
                 SettingToggleRow(
-                    label = "Show engine line strip",
+                    label = stringResource(R.string.settings_show_engine_lines),
                     checked = settings.showEngineLines,
                     onCheckedChange = settings::updateShowEngineLines
                 )
 
-                Text(text = "Analysis Depth (∞ = unlimited)", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.settings_analysis_depth), color = TextMuted, fontSize = 10.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1627,7 +1653,7 @@ private fun SettingsOverlay(
                     }
                 }
 
-                Text(text = "MultiPV Lines", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.settings_multipv), color = TextMuted, fontSize = 10.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1641,13 +1667,13 @@ private fun SettingsOverlay(
                     }
                 }
 
-                Text(text = "Threads / Hash Memory", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.play_threads_hash), color = TextMuted, fontSize = 10.sp)
                 EngineResourceSelectors(settings = settings)
 
-                Text(text = "Play Strength", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.settings_play_strength), color = TextMuted, fontSize = 10.sp)
                 EngineStrengthSelector(settings = settings)
 
-                Text(text = "Play Time Control", color = TextMuted, fontSize = 10.sp)
+                Text(text = stringResource(R.string.settings_play_time_control), color = TextMuted, fontSize = 10.sp)
                 PlayTimeControlSelector(settings = settings)
             }
         }
@@ -1774,7 +1800,7 @@ private fun EngineResourceSelectors(settings: BoardSettings) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "Threads:", color = TextMuted, fontSize = 9.sp)
+            Text(text = stringResource(R.string.engine_threads_label), color = TextMuted, fontSize = 9.sp)
             threadOptions.forEach { t ->
                 ToolbarChip(
                     label = "$t",
@@ -1788,7 +1814,7 @@ private fun EngineResourceSelectors(settings: BoardSettings) {
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "Hash:", color = TextMuted, fontSize = 9.sp)
+            Text(text = stringResource(R.string.engine_hash_label), color = TextMuted, fontSize = 9.sp)
             EngineHelpers.HASH_OPTIONS.forEach { h ->
                 ToolbarChip(
                     label = "${h}M",
@@ -1833,20 +1859,51 @@ private fun SettingToggleRow(
     }
 }
 
+internal enum class ImportFormat(val label: String) {
+    EMPTY("PGN / FEN"),
+    FEN("FEN"),
+    PGN("PGN")
+}
+
+internal fun detectImportFormat(raw: String): ImportFormat {
+    val trimmed = raw.removePrefix("\uFEFF").trim()
+    if (trimmed.isEmpty()) return ImportFormat.EMPTY
+    if (!trimmed.contains('\n') && ChessPosition.fromFen(trimmed).isSuccess) {
+        return ImportFormat.FEN
+    }
+    val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    if (lines.size == 1 && ChessPosition.fromFen(lines[0]).isSuccess) {
+        return ImportFormat.FEN
+    }
+    return ImportFormat.PGN
+}
+
 @Composable
 private fun ImportExportOverlay(
     game: AnalysisGame,
     onRequestFocus: (Boolean) -> Unit,
     onOpenGameAnalyzer: (String?) -> Unit,
+    onImportFenFromImage: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf("PGN") }
-    var text by remember(mode) {
-        mutableStateOf(if (mode == "PGN") game.exportPgn() else game.exportFen())
+    var text by remember {
+        mutableStateOf(
+            game.pendingImportedFen
+                ?: if (game.rootNode.children.isNotEmpty()) game.exportPgn() else ""
+        )
     }
+    val detectedFormat = remember(text) { detectImportFormat(text) }
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    LaunchedEffect(game.pendingImportedFen, game.pendingImportedFenError) {
+        val imported = game.pendingImportedFen ?: return@LaunchedEffect
+        text = imported
+        message = game.pendingImportedFenError?.let { it to true }
+        game.pendingImportedFen = null
+        game.pendingImportedFenError = null
+    }
 
     // Android 10+ blocks ClipboardManager reads unless the window has input focus.
     // Request overlay focus while this modal is open, and release it when closed.
@@ -1860,7 +1917,7 @@ private fun ImportExportOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xE6141311))
+            .background(ModalScrimColor)
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1878,18 +1935,24 @@ private fun ImportExportOverlay(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ToolbarChip(
-                    label = "PGN",
-                    active = mode == "PGN",
-                    onClick = { mode = "PGN"; message = null }
+                Text(
+                    text = stringResource(R.string.import_export_title),
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                ToolbarChip(
-                    label = "FEN",
-                    active = mode == "FEN",
-                    onClick = { mode = "FEN"; message = null }
+                Text(
+                    text = detectedFormat.label,
+                    color = if (detectedFormat == ImportFormat.EMPTY) TextMuted else OnAccentColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (detectedFormat == ImportFormat.EMPTY) ChipBg else AccentCyan)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                ToolbarChip(label = "Close", active = false, onClick = onDismiss)
+                ToolbarChip(label = stringResource(R.string.common_close), active = false, onClick = onDismiss)
             }
 
             Box(
@@ -1901,6 +1964,14 @@ private fun ImportExportOverlay(
                     .border(1.dp, ChipBg, RoundedCornerShape(6.dp))
                     .padding(8.dp)
             ) {
+                if (text.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.import_placeholder),
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
                 BasicTextField(
                     value = text,
                     onValueChange = { text = it; message = null },
@@ -1931,12 +2002,16 @@ private fun ImportExportOverlay(
                 )
             }
 
+            // Row 1: Input sources (Paste PGN/FEN, Scan Image, Copy)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 ToolbarChip(
-                    label = "Paste",
+                    label = stringResource(R.string.common_paste),
                     active = false,
                     onClick = {
                         onRequestFocus(true)
@@ -1951,48 +2026,337 @@ private fun ImportExportOverlay(
                             if (pasted.isNullOrBlank()) {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 message = if (cm?.hasPrimaryClip() == true) {
-                                    "Tap the text box and long-press to paste" to true
+                                    context.getString(R.string.import_clipboard_hint) to true
                                 } else {
-                                    "Clipboard is empty" to true
+                                    context.getString(R.string.import_clipboard_empty) to true
                                 }
                             } else {
                                 text = pasted
-                                message = "Pasted from clipboard" to false
+                                val fmt = detectImportFormat(pasted)
+                                message = context.getString(R.string.import_pasted_format, fmt.label) to false
                             }
                         }
                     }
                 )
                 ToolbarChip(
-                    label = "Copy",
+                    label = stringResource(R.string.import_scan_image),
                     active = false,
                     onClick = {
-                        writeClipboard(context, mode, text)
-                        message = "Copied $mode" to false
+                        onRequestFocus(false)
+                        onImportFenFromImage()
+                    }
+                )
+                ToolbarChip(
+                    label = stringResource(R.string.common_copy),
+                    active = false,
+                    onClick = {
+                        val toCopy = text.ifBlank {
+                            if (game.rootNode.children.isNotEmpty()) game.exportPgn() else game.exportFen()
+                        }
+                        val fmt = detectImportFormat(toCopy)
+                        writeClipboard(context, fmt.label, toCopy)
+                        message = context.getString(R.string.import_copied_format, fmt.label) to false
+                    }
+                )
+            }
+
+            // Row 2: Actions (Analyze Game always shown + auto-detect Load)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ToolbarChip(
+                    label = stringResource(R.string.import_analyze_game),
+                    active = false,
+                    onClick = {
+                        onRequestFocus(false)
+                        val trimmed = text.trim()
+                        val payload = when (detectImportFormat(trimmed)) {
+                            ImportFormat.EMPTY -> null
+                            ImportFormat.FEN -> "[SetUp \"1\"]\n[FEN \"$trimmed\"]\n\n*"
+                            ImportFormat.PGN -> trimmed
+                        }
+                        onOpenGameAnalyzer(payload)
                     }
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                if (mode == "PGN") {
-                    ToolbarChip(
-                        label = "Analyse Game",
-                        active = false,
-                        onClick = {
-                            onRequestFocus(false)
-                            onOpenGameAnalyzer(text.takeIf { it.isNotBlank() })
-                        }
-                    )
-                }
                 ToolbarChip(
-                    label = "Load $mode",
+                    label = stringResource(R.string.common_load),
                     active = true,
                     onClick = {
-                        val result = if (mode == "FEN") game.importFen(text) else game.importPgn(text)
-                        result.onSuccess {
-                            onRequestFocus(false)
-                        }.onFailure { err ->
-                            message = (err.message ?: "Invalid $mode") to true
+                        val fmt = detectImportFormat(text)
+                        when (fmt) {
+                            ImportFormat.EMPTY -> {
+                                message = context.getString(R.string.import_paste_first) to true
+                            }
+                            ImportFormat.FEN -> {
+                                game.importFen(text).onSuccess {
+                                    onRequestFocus(false)
+                                }.onFailure { err ->
+                                    message = (err.message ?: context.getString(R.string.import_invalid_fen)) to true
+                                }
+                            }
+                            ImportFormat.PGN -> {
+                                game.importPgn(text).onSuccess {
+                                    onRequestFocus(false)
+                                }.onFailure { err ->
+                                    message = (err.message ?: context.getString(R.string.import_invalid_pgn)) to true
+                                }
+                            }
                         }
                     }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResourceStatsOverlay(
+    game: AnalysisGame,
+    settings: BoardSettings,
+    monitor: ResourceMonitor?,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val activeMonitor = remember(monitor) { monitor ?: ResourceMonitor() }
+    var snapshot by remember { mutableStateOf<ResourceSnapshot?>(null) }
+
+    LaunchedEffect(activeMonitor) {
+        snapshot = activeMonitor.sample(context)
+        while (true) {
+            delay(1000L)
+            snapshot = activeMonitor.sample(context)
+        }
+    }
+
+    val snap = snapshot
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ModalScrimColor)
+            .padding(8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(8.dp))
+                .background(SurfaceBg)
+                .border(1.dp, AccentCyan, RoundedCornerShape(8.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.stats_title),
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                ToolbarChip(label = stringResource(R.string.common_close), active = true, onClick = onDismiss)
+            }
+
+            if (snap == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.stats_sampling),
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    // App + Stockfish CPU Usage Card
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PanelBg)
+                            .border(1.dp, BorderColor, RoundedCornerShape(6.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.stats_app_cpu),
+                                color = TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "${String.format(java.util.Locale.US, "%.1f", snap.appCpuPercent)}%",
+                                color = when {
+                                    snap.appCpuPercent >= 50f -> ErrorColor
+                                    snap.appCpuPercent >= 25f -> Color(0xFFFFB74D)
+                                    else -> AccentCyan
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(ChipBg)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth((snap.appCpuPercent / 100f).coerceIn(0.02f, 1f))
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        when {
+                                            snap.appCpuPercent >= 50f -> ErrorColor
+                                            snap.appCpuPercent >= 25f -> Color(0xFFFFB74D)
+                                            else -> AccentCyan
+                                        }
+                                    )
+                            )
+                        }
+                        Text(
+                            text = "${String.format(java.util.Locale.US, "%.2f", snap.activeCores)} / ${snap.totalCores} cores • " +
+                                "SF: ${settings.engineThreads}T, ${settings.engineHashMb}MB • ${game.engineState.name.lowercase()}",
+                            color = TextMuted,
+                            fontSize = 9.sp,
+                            maxLines = 2
+                        )
+                    }
+
+                    // Battery & Power Card
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PanelBg)
+                            .border(1.dp, BorderColor, RoundedCornerShape(6.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(R.string.stats_device_battery),
+                                color = TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (snap.batteryLevelPct >= 0) {
+                                    "${snap.batteryLevelPct}% ${
+                                        if (snap.isCharging) stringResource(R.string.stats_charging)
+                                        else stringResource(R.string.stats_discharging)
+                                    }"
+                                } else stringResource(R.string.common_unknown),
+                                color = TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = stringResource(R.string.stats_power_draw), color = TextMuted, fontSize = 10.sp)
+                            val powerText = snap.powerMw?.let { mw ->
+                                val ma = snap.currentMa ?: 0f
+                                val w = mw / 1000f
+                                String.format(java.util.Locale.US, "%.2f W (%.0f mA)", w, ma)
+                            } ?: stringResource(R.string.stats_not_reported)
+                            Text(
+                                text = powerText,
+                                color = AccentCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = stringResource(R.string.stats_temp_voltage), color = TextMuted, fontSize = 10.sp)
+                            val tempStr = if (!snap.batteryTempC.isNaN()) {
+                                String.format(java.util.Locale.US, "%.1f°C", snap.batteryTempC)
+                            } else "—"
+                            val voltStr = if (snap.voltageV > 0f) {
+                                String.format(java.util.Locale.US, "%.2fV", snap.voltageV)
+                            } else "—"
+                            Text(
+                                text = "$tempStr • $voltStr",
+                                color = TextPrimary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = stringResource(R.string.stats_game_session), color = TextMuted, fontSize = 10.sp)
+                            val mins = snap.sessionElapsedSec / 60L
+                            val secs = snap.sessionElapsedSec % 60L
+                            val drainText = snap.sessionBatteryDeltaPct?.let { d ->
+                                when {
+                                    d > 0 -> " • -$d%"
+                                    d < 0 -> " • +${-d}%"
+                                    else -> " • 0%"
+                                }
+                            } ?: ""
+                            Text(
+                                text = String.format(java.util.Locale.US, "%dm %02ds%s", mins, secs, drainText),
+                                color = TextPrimary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = stringResource(R.string.stats_heap_memory), color = TextMuted, fontSize = 10.sp)
+                            Text(
+                                text = "${snap.memoryUsedMb} MB",
+                                color = TextPrimary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.stats_tip),
+                        color = TextMuted,
+                        fontSize = 9.sp,
+                        fontStyle = FontStyle.Italic
+                    )
+                }
             }
         }
     }

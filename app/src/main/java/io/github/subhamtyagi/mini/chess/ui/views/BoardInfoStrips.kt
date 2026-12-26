@@ -28,11 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.subhamtyagi.mini.chess.R
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.CapturedSummary
 import io.github.subhamtyagi.mini.chess.chess.ExplorerMove
@@ -88,7 +90,9 @@ fun OpeningAndCaptureStrip(
             )
         } else {
             Text(
-                text = if (game.activeNode.isRoot) "Starting position" else "Out of book",
+                text = stringResource(
+                    if (game.activeNode.isRoot) R.string.opening_starting_position else R.string.opening_out_of_book
+                ),
                 color = theme.textMuted,
                 fontSize = 10.sp,
                 fontStyle = FontStyle.Italic,
@@ -233,7 +237,7 @@ fun MoveEvalDetailBanner(
         val bestUci = eval.bestMoveUci
         if (bestSan != null && bestUci != null) {
             Text(
-                text = "Best: $bestSan",
+                text = stringResource(R.string.eval_best_move, bestSan),
                 color = theme.onAccent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -274,14 +278,14 @@ fun OpeningExplorerPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Opening Explorer • Offline ECO",
+                text = stringResource(R.string.opening_explorer_title),
                 color = theme.accent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "Close",
+                text = stringResource(R.string.common_close),
                 color = theme.textMuted,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -300,7 +304,7 @@ fun OpeningExplorerPanel(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Out of opening book for this position.",
+                    text = stringResource(R.string.opening_explorer_empty),
                     color = theme.textMuted,
                     fontSize = 11.sp,
                     fontStyle = FontStyle.Italic
@@ -349,7 +353,10 @@ fun OpeningExplorerPanel(
                             )
                         }
                         Text(
-                            text = "${item.lineCount} ${if (item.lineCount == 1) "line" else "lines"}",
+                            text = stringResource(
+                                if (item.lineCount == 1) R.string.opening_line_singular else R.string.opening_line_plural,
+                                item.lineCount
+                            ),
                             color = theme.textMuted,
                             fontSize = 9.sp,
                             modifier = Modifier.width(44.dp)

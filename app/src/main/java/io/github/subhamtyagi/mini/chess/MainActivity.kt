@@ -61,12 +61,15 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import androidx.compose.ui.graphics.toArgb
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
+import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameSessionStore
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
 import io.github.subhamtyagi.mini.chess.chess.OverlayPanel
 import io.github.subhamtyagi.mini.chess.chess.PieceColor
 import io.github.subhamtyagi.mini.chess.chess.engine.GameMode
+import io.github.subhamtyagi.mini.chess.chess.engine.ResourceMonitor
 import io.github.subhamtyagi.mini.chess.chess.engine.StockfishController
+import io.github.subhamtyagi.mini.chess.positionocr.PositionOcrActivity
 import io.github.subhamtyagi.mini.chess.ui.theme.ChessAnalysisMiniTheme
 import io.github.subhamtyagi.mini.chess.ui.views.ChessAnalysisView
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_CHROME_HEIGHT_DP
@@ -84,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var boardSettings: BoardSettings
     private lateinit var sessionStore: GameSessionStore
     private lateinit var stockfishController: StockfishController
+    private val resourceMonitor = ResourceMonitor()
     private val analysisGame = AnalysisGame()
     private var overlayLifecycleOwner: OverlayLifecycleOwner? = null
     private var floatingView: View? = null
@@ -99,11 +103,105 @@ class MainActivity : AppCompatActivity() {
             } else if (!granted && isWindowHidden) {
                 Toast.makeText(
                     this,
-                    "Notification permission denied. Reopen the app to restore Mini Chess.",
+                    getString(R.string.toast_notification_denied),
                     Toast.LENGTH_LONG
                 ).show()
             }
         }
+
+    private var awaitingOcrResult = false
+
+    private val positionOcrLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                val fenFromIntent = result.data?.getStringExtra(PositionOcrActivity.EXTRA_FEN)
+                val blackAtBottomFromIntent = result.data?.getBooleanExtra(
+                    PositionOcrActivity.EXTRA_BLACK_AT_BOTTOM,
+                    false
+                ) ?: false
+                consumePendingOcrFen(
+                    fallbackFen = fenFromIntent,
+                    fallbackBlackAtBottom = blackAtBottomFromIntent
+                )
+            }
+            awaitingOcrResult = false
+        }
+
+    private fun consumePendingOcrFen(
+        fallbackFen: String? = null,
+        fallbackBlackAtBottom: Boolean = false
+    ) {
+        val prefs = getSharedPreferences(PositionOcrActivity.HANDOFF_PREFS, MODE_PRIVATE)
+        val handedOff = prefs.getString(PositionOcrActivity.KEY_PENDING_FEN, null)
+        if (!handedOff.isNullOrBlank()) {
+            val blackAtBottom = prefs.getBoolean(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM, false)
+            prefs.edit()
+                .remove(PositionOcrActivity.KEY_PENDING_FEN)
+                .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
+                .commit()
+            awaitingOcrResult = false
+            importOcrFen(handedOff, blackAtBottom)
+            return
+        }
+        if (awaitingOcrResult && !fallbackFen.isNullOrBlank()) {
+            awaitingOcrResult = false
+            importOcrFen(fallbackFen, fallbackBlackAtBottom)
+        }
+    }
+
+    private fun importOcrFen(rawFen: String, blackAtBottom: Boolean) {
+        val fen = rawFen.trim()
+        if (fen.isEmpty()) return
+
+        // Try direct import first.
+        val firstAttempt = analysisGame.importFen(fen)
+        if (firstAttempt.isSuccess) {
+            analysisGame.isFlipped = blackAtBottom
+            sessionStore.saveWindowSession(analysisGame, commit = true)
+            Toast.makeText(this, getString(R.string.toast_fen_loaded), Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // If the only issue is wrong side to move (opponent already in check), auto-switch w <-> b.
+        val parts = fen.split(Regex("\\s+"))
+        if (parts.size >= 2 && (parts[1] == "w" || parts[1] == "b")) {
+            val flippedSide = if (parts[1] == "w") "b" else "w"
+            val altFen = (listOf(parts[0], flippedSide) + parts.drop(2)).joinToString(" ")
+            if (analysisGame.importFen(altFen).isSuccess) {
+                analysisGame.isFlipped = blackAtBottom
+                sessionStore.saveWindowSession(analysisGame, commit = true)
+                val sideLabel = getString(
+                    if (flippedSide == "w") R.string.common_white else R.string.common_black
+                )
+                Toast.makeText(
+                    this,
+                    getString(R.string.toast_fen_loaded_side, sideLabel),
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+        }
+
+        // If OCR produced a parseable board that fails rule checks (e.g. missing king or pawn on rank 1/8),
+        // load it directly into the Board Editor so the user can see the pieces and fix it in one tap.
+        val errMsg = firstAttempt.exceptionOrNull()?.message ?: "Invalid position"
+        val parsedPos = ChessPosition.fromFen(fen).getOrNull()
+        if (parsedPos != null) {
+            analysisGame.isFlipped = blackAtBottom
+            analysisGame.editorPosition = parsedPos
+            analysisGame.editorError = errMsg
+            analysisGame.isArrowMode = false
+            analysisGame.clearAnnotations()
+            analysisGame.clearSelection()
+            analysisGame.activePanel = OverlayPanel.EDITOR
+            Toast.makeText(this, getString(R.string.toast_check_board, errMsg), Toast.LENGTH_LONG).show()
+        } else {
+            analysisGame.pendingImportedFen = fen
+            analysisGame.pendingImportedFenError = errMsg
+            analysisGame.activePanel = OverlayPanel.IMPORT_EXPORT
+            Toast.makeText(this, getString(R.string.toast_review_fen, errMsg), Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         sessionStore = GameSessionStore(this)
         stockfishController = StockfishController(analysisGame, boardSettings)
         sessionStore.restoreWindowSession(analysisGame)
+        consumePendingOcrFen()
 
         if (Settings.canDrawOverlays(this)) {
             launchOverlayAndBackground()
@@ -122,6 +221,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        consumePendingOcrFen()
         if (Settings.canDrawOverlays(this)) {
             launchOverlayAndBackground()
         }
@@ -130,6 +230,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        consumePendingOcrFen()
         if (Settings.canDrawOverlays(this)) {
             launchOverlayAndBackground()
         }
@@ -161,20 +262,20 @@ class MainActivity : AppCompatActivity() {
                         verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = "Overlay Permission Required",
+                            text = getString(R.string.overlay_permission_title),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Allow Chess Analysis Mini to draw over other apps so it can float above your chess book.",
+                            text = getString(R.string.overlay_permission_message),
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(onClick = { requestOverlayPermission() }) {
-                            Text("Grant Permission")
+                            Text(getString(R.string.overlay_grant_permission))
                         }
                     }
                 }
@@ -229,12 +330,14 @@ class MainActivity : AppCompatActivity() {
         val playButtonsGroup = view.findViewById<View>(R.id.play_buttons)
         val hintButton = view.findViewById<ImageView>(R.id.btn_hint)
         val takebackButton = view.findViewById<ImageView>(R.id.btn_takeback)
+        val statsButton = view.findViewById<ImageView>(R.id.btn_stats)
         val resignButton = view.findViewById<ImageView>(R.id.btn_resign)
         val exitPlayButton = view.findViewById<ImageView>(R.id.btn_exit_play)
 
         val turnIndicator = view.findViewById<View>(R.id.turn_indicator)
         val statusBadge = view.findViewById<TextView>(R.id.status_badge)
 
+        val fullscreenButton = view.findViewById<ImageView>(R.id.btn_fullscreen)
         val resizeHandler = view.findViewById<ImageView>(R.id.resizeHandler)
         val focusButton = view.findViewById<ImageView>(R.id.btn_focus)
         val footer = view.findViewById<View>(R.id.footer)
@@ -247,7 +350,7 @@ class MainActivity : AppCompatActivity() {
         )
         val footerActionButtons = listOf(
             engineButton, playSfButton, navFirstButton, navLastButton,
-            hintButton, takebackButton, resignButton, exitPlayButton
+            hintButton, takebackButton, statsButton, resignButton, exitPlayButton
         )
         val footerBigNavButtons = listOf(navPrevButton, navNextButton)
 
@@ -340,6 +443,14 @@ class MainActivity : AppCompatActivity() {
                                 btn.setPadding(bigPad, bigPad, bigPad, bigPad)
                                 btn.scaleType = ImageView.ScaleType.FIT_CENTER
                             }
+                            fullscreenButton.layoutParams = fullscreenButton.layoutParams.apply {
+                                width = dpToPx(40)
+                                height = dpToPx(44)
+                            }
+                            fullscreenButton.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8))
+                            fullscreenButton.scaleType = ImageView.ScaleType.FIT_CENTER
+                            fullscreenButton.setImageResource(R.drawable.ic_fullscreen_exit)
+                            fullscreenButton.contentDescription = getString(R.string.cd_exit_fullscreen)
                             resizeHandler.visibility = View.GONE
                             focusButton.visibility = View.VISIBLE
                         } else {
@@ -380,6 +491,14 @@ class MainActivity : AppCompatActivity() {
                                 btn.setPadding(dpToPx(1), dpToPx(1), dpToPx(1), dpToPx(1))
                                 btn.scaleType = ImageView.ScaleType.FIT_CENTER
                             }
+                            fullscreenButton.layoutParams = fullscreenButton.layoutParams.apply {
+                                width = dpToPx(24)
+                                height = dpToPx(30)
+                            }
+                            fullscreenButton.setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4))
+                            fullscreenButton.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                            fullscreenButton.setImageResource(R.drawable.ic_fullscreen)
+                            fullscreenButton.contentDescription = getString(R.string.cd_enter_fullscreen)
                             resizeHandler.visibility = View.VISIBLE
                             focusButton.visibility = View.GONE
                         }
@@ -423,12 +542,10 @@ class MainActivity : AppCompatActivity() {
                         val root = floatingView ?: return@LaunchedEffect
                         if (!isFloatingViewAttached) return@LaunchedEffect
                         if (fullScreenWindow) {
-                            resizeHandler.alpha = 0.25f
                             applyFullScreenBounds(lp)
                             updateViewLayoutSafe(root, lp)
                             return@LaunchedEffect
                         }
-                        resizeHandler.alpha = 0.7f
                         val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
                         when (panel) {
                             OverlayPanel.EDITOR -> {
@@ -459,7 +576,8 @@ class MainActivity : AppCompatActivity() {
                             }
                             OverlayPanel.IMPORT_EXPORT,
                             OverlayPanel.SETTINGS,
-                            OverlayPanel.PLAY_SETUP -> {
+                            OverlayPanel.PLAY_SETUP,
+                            OverlayPanel.RESOURCE_STATS -> {
                                 // Restore mini window bounds if user just toggled fullScreenWindow OFF while in Settings.
                                 val screenW = resources.displayMetrics.widthPixels
                                 if (lp.width >= screenW) {
@@ -553,7 +671,9 @@ class MainActivity : AppCompatActivity() {
                         )
                         val editing = panel == OverlayPanel.EDITOR
                         editButton.setImageResource(if (editing) R.drawable.ic_check else R.drawable.ic_edit)
-                        editButton.contentDescription = if (editing) "Apply board position" else "Edit board"
+                        editButton.contentDescription = getString(
+                            if (editing) R.string.cd_apply_board else R.string.cd_edit_board
+                        )
                         ImageViewCompat.setImageTintList(
                             editButton,
                             if (editing) themedActiveTint else themedNormalTint
@@ -565,6 +685,14 @@ class MainActivity : AppCompatActivity() {
                         ImageViewCompat.setImageTintList(
                             settingsButton,
                             if (panel == OverlayPanel.SETTINGS) themedActiveTint else themedNormalTint
+                        )
+                        ImageViewCompat.setImageTintList(
+                            statsButton,
+                            if (panel == OverlayPanel.RESOURCE_STATS) themedActiveTint else themedNormalTint
+                        )
+                        ImageViewCompat.setImageTintList(
+                            fullscreenButton,
+                            if (fullScreenWindow) themedActiveTint else themedNormalTint
                         )
 
                         val status = if (editing) GameStatus.ONGOING else analysisGame.gameStatus()
@@ -606,19 +734,19 @@ class MainActivity : AppCompatActivity() {
                         when (status) {
                             GameStatus.CHECK -> {
                                 statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = "+"
+                                statusBadge.text = getString(R.string.status_check_symbol)
                                 statusBadge.setTextColor(Color.parseColor("#FF7A45"))
                             }
                             GameStatus.CHECKMATE_WHITE,
                             GameStatus.RESIGNED_BLACK -> {
                                 statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = "1-0"
+                                statusBadge.text = getString(R.string.status_white_win)
                                 statusBadge.setTextColor(Color.parseColor("#FF6B6B"))
                             }
                             GameStatus.CHECKMATE_BLACK,
                             GameStatus.RESIGNED_WHITE -> {
                                 statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = "0-1"
+                                statusBadge.text = getString(R.string.status_black_win)
                                 statusBadge.setTextColor(Color.parseColor("#FF6B6B"))
                             }
                             GameStatus.STALEMATE,
@@ -626,8 +754,8 @@ class MainActivity : AppCompatActivity() {
                             GameStatus.DRAW_INSUFFICIENT_MATERIAL,
                             GameStatus.DRAW_REPETITION -> {
                                 statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = "½"
-                                statusBadge.setTextColor(Color.parseColor("#00B8D4"))
+                                statusBadge.text = getString(R.string.status_draw_symbol)
+                                statusBadge.setTextColor(appTheme.accent.toArgb())
                             }
                             GameStatus.ONGOING -> {
                                 statusBadge.visibility = View.GONE
@@ -646,15 +774,20 @@ class MainActivity : AppCompatActivity() {
                             }
                         },
                         onStartPlay = { sideChoice, fromCurrent ->
+                            resourceMonitor.resetSession(this@MainActivity)
                             stockfishController.prepareNewPlayGame()
                             analysisGame.startPlayVsEngine(sideChoice, fromCurrent)
                         },
                         onOpenGameAnalyzer = { initialPgn ->
                             openGameAnalyzer(initialPgn)
                         },
+                        onImportFenFromImage = {
+                            openPositionOcr()
+                        },
                         onScanGame = {
                             stockfishController.scanCurrentGame()
                         },
+                        resourceMonitor = resourceMonitor,
                         isFocusMode = focusActive,
                         onExitFocus = { isFocusMode = false }
                     )
@@ -705,7 +838,7 @@ class MainActivity : AppCompatActivity() {
         arrowButton.setOnLongClickListener {
             if (analysisGame.arrows.isNotEmpty() || analysisGame.circles.isNotEmpty()) {
                 analysisGame.clearAnnotations()
-                Toast.makeText(this, "Arrows cleared", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.toast_arrows_cleared), Toast.LENGTH_SHORT).show()
             } else {
                 analysisGame.toggleArrowMode()
             }
@@ -739,6 +872,21 @@ class MainActivity : AppCompatActivity() {
         takebackButton.setOnClickListener {
             stockfishController.stopCurrentSearch()
             analysisGame.takebackInPlayMode()
+        }
+
+        statsButton.setOnClickListener {
+            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+            analysisGame.clearSelection()
+            analysisGame.activePanel = if (analysisGame.activePanel == OverlayPanel.RESOURCE_STATS) {
+                OverlayPanel.NONE
+            } else {
+                OverlayPanel.RESOURCE_STATS
+            }
+        }
+
+        fullscreenButton.setOnClickListener {
+            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+            boardSettings.updateFullScreenWindow(!boardSettings.fullScreenWindow)
         }
 
         resignButton.setOnClickListener {
@@ -819,6 +967,26 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    private fun openPositionOcr() {
+        stockfishController.pause()
+        detachAndDestroyFloatingView()
+        isWindowHidden = true
+        awaitingOcrResult = true
+        getSharedPreferences(PositionOcrActivity.HANDOFF_PREFS, MODE_PRIVATE)
+            .edit()
+            .remove(PositionOcrActivity.KEY_PENDING_FEN)
+            .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
+            .commit()
+        val intent = Intent(this, PositionOcrActivity::class.java)
+        positionOcrLauncher.launch(intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.slide_in_right, R.anim.slide_out_left)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
+        }
+    }
+
     private fun openGameAnalyzer(initialPgn: String?) {
         stockfishController.pause()
         detachAndDestroyFloatingView()
@@ -880,7 +1048,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to add floating view", e)
             isFloatingViewAttached = false
-            Toast.makeText(this, "Could not open floating window", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.toast_open_window_failed), Toast.LENGTH_SHORT).show()
             false
         }
     }
@@ -975,7 +1143,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 Toast.makeText(
                     this,
-                    "Mini Chess minimized. Tap the app icon to restore it.",
+                    getString(R.string.toast_minimized_fallback),
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -1009,7 +1177,7 @@ class MainActivity : AppCompatActivity() {
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Tap to return to Mini Chess")
+            .setContentText(getString(R.string.notification_return_text))
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1029,7 +1197,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Floating Window",
+                getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_HIGH
             )
             val manager = getSystemService(NotificationManager::class.java)

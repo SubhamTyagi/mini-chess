@@ -25,7 +25,8 @@ enum class OverlayPanel {
     IMPORT_EXPORT,
     EDITOR,
     SETTINGS,
-    PLAY_SETUP
+    PLAY_SETUP,
+    RESOURCE_STATS
 }
 
 class AnalysisGame {
@@ -45,7 +46,7 @@ class AnalysisGame {
         private set
 
     /**
-     * When true (used in full-screen Game Analysing Mode), board moves are recorded in a
+     * When true (used in full-screen Game Analyzing Mode), board moves are recorded in a
      * temporary scratch list instead of mutating the loaded PGN tree.
      */
     var tempMovesEnabled by mutableStateOf(false)
@@ -78,6 +79,8 @@ class AnalysisGame {
     var legalTargets by mutableStateOf<List<Move>>(emptyList())
     var pendingPromotion by mutableStateOf<PendingPromotion?>(null)
     var activePanel by mutableStateOf(OverlayPanel.NONE)
+    var pendingImportedFen by mutableStateOf<String?>(null)
+    var pendingImportedFenError by mutableStateOf<String?>(null)
 
     // Stockfish Engine & Play vs Engine state
     var gameMode by mutableStateOf(GameMode.ANALYSIS)
@@ -278,6 +281,9 @@ class AnalysisGame {
         blackClockMs = null
         hintArrow = null
         engineError = null
+        if (activePanel == OverlayPanel.RESOURCE_STATS) {
+            activePanel = OverlayPanel.NONE
+        }
         clearSelection()
         treeVersion++
     }

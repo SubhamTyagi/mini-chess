@@ -21,4 +21,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Chess Analysis Mini"
 include(":app")
+include(":positionOCR")
  
