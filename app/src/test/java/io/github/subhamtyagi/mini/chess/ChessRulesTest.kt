@@ -638,6 +638,41 @@ class ChessRulesTest {
     }
 
     @Test
+    fun openingBookPickPlayMoveAvoidsImmediateRepeatAndStaysVaried() {
+        val startPos = ChessPosition.startingPosition()
+        val first = OpeningBook.pickPlayMove(startPos, random = kotlin.random.Random(42))
+        assertNotNull(first)
+        assertTrue(startPos.legalMoves().any { it.uci == first!!.uci })
+
+        // Excluding the previous choice guarantees a different book move
+        val second = OpeningBook.pickPlayMove(
+            position = startPos,
+            avoidUci = first!!.uci,
+            random = kotlin.random.Random(42)
+        )
+        assertNotNull(second)
+        assertTrue(second!!.uci != first.uci)
+        assertTrue(startPos.legalMoves().any { it.uci == second.uci })
+
+        // Out of book returns null
+        val endgame = AnalysisGame()
+        assertTrue(endgame.importFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").isSuccess)
+        assertNull(OpeningBook.pickPlayMove(endgame.currentPosition))
+
+        // Across many picks from the starting position, multiple distinct openings appear
+        val rng = kotlin.random.Random(7)
+        val seen = mutableSetOf<String>()
+        var last: String? = null
+        repeat(20) {
+            val pick = OpeningBook.pickPlayMove(startPos, avoidUci = last, random = rng)
+            assertNotNull(pick)
+            seen.add(pick!!.uci)
+            last = pick.uci
+        }
+        assertTrue("Expected at least 3 distinct opening moves, got $seen", seen.size >= 3)
+    }
+
+    @Test
     fun moveEvaluatorClassifiesWhiteAndBlackMovesAccurately() {
         val start = ChessPosition.startingPosition()
         val e4Move = start.parseSan("e4")!!

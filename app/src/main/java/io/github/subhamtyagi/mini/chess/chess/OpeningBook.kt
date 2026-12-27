@@ -1,5 +1,8 @@
 package io.github.subhamtyagi.mini.chess.chess
 
+import kotlin.math.sqrt
+import kotlin.random.Random
+
 data class OpeningInfo(
     val eco: String,
     val name: String
@@ -270,5 +273,38 @@ object OpeningBook {
                 fraction = count.toFloat() / maxCount.toFloat()
             )
         }
+    }
+
+    /**
+     * Picks a varied, legal opening book move for Play vs Stockfish.
+     * - Excludes [avoidUci] whenever alternative book moves exist so the same opening
+     *   isn't repeated back-to-back across games.
+     * - Uses sqrt-weighted selection over line counts so major openings are favored
+     *   without collapsing into a single repetitive move.
+     */
+    fun pickPlayMove(
+        position: ChessPosition,
+        avoidUci: String? = null,
+        random: Random = Random.Default
+    ): Move? {
+        val candidates = exploreFrom(position)
+        if (candidates.isEmpty()) return null
+        val filtered = if (avoidUci != null && candidates.size > 1) {
+            candidates.filterNot { it.uci == avoidUci }.ifEmpty { candidates }
+        } else {
+            candidates
+        }
+        val weights = filtered.map { sqrt(it.lineCount.toDouble()).coerceAtLeast(1.0) }
+        val total = weights.sum()
+        var pick = random.nextDouble() * total
+        var chosen = filtered.last()
+        for (i in filtered.indices) {
+            pick -= weights[i]
+            if (pick <= 0.0) {
+                chosen = filtered[i]
+                break
+            }
+        }
+        return position.legalMoves().firstOrNull { it.uci == chosen.uci }
     }
 }

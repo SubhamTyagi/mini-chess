@@ -8,6 +8,7 @@ import io.github.subhamtyagi.mini.chess.chess.ArrowColor
 import io.github.subhamtyagi.mini.chess.chess.BoardArrow
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
+import io.github.subhamtyagi.mini.chess.chess.OpeningBook
 import io.github.subhamtyagi.mini.chess.chess.OverlayPanel
 import io.github.subhamtyagi.mini.chess.chess.PieceColor
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,8 @@ class StockfishController(
     private var needsNewGameReset = false
     private var lastUserTurnNodeId: Int? = null
     private val lineCache = ConcurrentHashMap<Int, EngineLine>()
+    // Tracks the last book move chosen per position key so consecutive games vary openings.
+    private val lastBookMoveByKey = ConcurrentHashMap<String, String>()
 
     fun prepareNewPlayGame() {
         stopCurrentSearch()
@@ -305,6 +308,35 @@ class StockfishController(
         game.engineArrow = null
         game.hintArrow = null
         game.engineError = null
+
+        // Use the offline ECO opening book for instant, varied replies without CPU/battery cost.
+        if (game.currentNode.ply < MAX_BOOK_PLY) {
+            val posKey = position.positionKey()
+            val bookMove = OpeningBook.pickPlayMove(
+                position = position,
+                avoidUci = lastBookMoveByKey[posKey]
+            )
+            if (bookMove != null) {
+                lastBookMoveByKey[posKey] = bookMove.uci
+                searchJob = scope.launch {
+                    delay(BOOK_REPLY_DELAY_MS)
+                    if (isPaused || game.gameMode != GameMode.PLAY_VS_ENGINE ||
+                        game.currentNode.id != targetNodeId ||
+                        game.currentPosition.sideToMove == game.playerColor
+                    ) return@launch
+                    if (tcMode == PlayTimeControlMode.CLOCK && clockPreset.incrementMs > 0L) {
+                        if (engineColor == PieceColor.WHITE) {
+                            game.whiteClockMs = (game.whiteClockMs ?: 0L) + clockPreset.incrementMs
+                        } else {
+                            game.blackClockMs = (game.blackClockMs ?: 0L) + clockPreset.incrementMs
+                        }
+                    }
+                    game.playMove(bookMove)
+                    game.engineState = if (engine != null) EngineState.READY else EngineState.STOPPED
+                }
+                return
+            }
+        }
 
         searchJob = scope.launch {
             delay(180L)
@@ -620,5 +652,7 @@ class StockfishController(
 
     companion object {
         private const val TAG = "StockfishController"
+        private const val MAX_BOOK_PLY = 16
+        private const val BOOK_REPLY_DELAY_MS = 220L
     }
 }
