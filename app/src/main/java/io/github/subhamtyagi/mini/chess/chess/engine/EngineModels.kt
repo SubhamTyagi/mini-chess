@@ -92,6 +92,8 @@ object EngineHelpers {
             return when {
                 whiteMate > 0 -> "+M$whiteMate"
                 whiteMate < 0 -> "-M${-whiteMate}"
+                whiteCp != null && whiteCp > 0 -> "1-0"
+                whiteCp != null && whiteCp < 0 -> "0-1"
                 else -> "M0"
             }
         }

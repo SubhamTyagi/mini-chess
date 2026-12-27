@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +85,7 @@ fun ChessAnalysisView(
         else -> null
     }
     val focusActive = settings.fullScreenWindow && isFocusMode && !isEditing && game.activePanel == OverlayPanel.NONE
+    var showBoardExport by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -101,6 +105,7 @@ fun ChessAnalysisView(
                     settings = settings,
                     activePosition = activePosition,
                     displayedEngineArrow = displayedEngineArrow,
+                    onBoardLongPress = { showBoardExport = true },
                     onExitFocus = onExitFocus
                 )
             } else {
@@ -113,6 +118,7 @@ fun ChessAnalysisView(
                     captured = captured,
                     showEngineBar = showEngineBar,
                     displayedEngineArrow = displayedEngineArrow,
+                    onBoardLongPress = { if (!isEditing) showBoardExport = true },
                     onScanGame = onScanGame
                 )
             }
@@ -173,6 +179,19 @@ fun ChessAnalysisView(
                 onDismiss = { game.activePanel = OverlayPanel.NONE }
             )
         }
+
+        AnimatedVisibility(
+            visible = showBoardExport && !isEditing,
+            enter = modalEnterTransition(),
+            exit = modalExitTransition()
+        ) {
+            BoardExportOverlay(
+                game = game,
+                settings = settings,
+                displayedEngineArrow = displayedEngineArrow,
+                onDismiss = { showBoardExport = false }
+            )
+        }
     }
 }
 
@@ -188,6 +207,7 @@ private fun FocusModeBoardContent(
     settings: BoardSettings,
     activePosition: ChessPosition,
     displayedEngineArrow: BoardArrow?,
+    onBoardLongPress: () -> Unit,
     onExitFocus: () -> Unit
 ) {
     BoxWithConstraints(
@@ -201,7 +221,8 @@ private fun FocusModeBoardContent(
             activePosition = activePosition,
             isEditing = false,
             displayedEngineArrow = displayedEngineArrow,
-            boardSide = boardSide
+            boardSide = boardSide,
+            onLongPress = onBoardLongPress
         )
 
         FocusModeBottomPill(
@@ -299,6 +320,7 @@ private fun StandardAnalysisContent(
     captured: CapturedSummary,
     showEngineBar: Boolean,
     displayedEngineArrow: BoardArrow?,
+    onBoardLongPress: () -> Unit,
     onScanGame: () -> Unit
 ) {
     val isFullScreen = settings.fullScreenWindow
@@ -332,7 +354,8 @@ private fun StandardAnalysisContent(
                     activePosition = activePosition,
                     isEditing = isEditing,
                     displayedEngineArrow = displayedEngineArrow,
-                    boardSide = boardSide
+                    boardSide = boardSide,
+                    onLongPress = onBoardLongPress
                 )
             }
 
@@ -399,7 +422,8 @@ private fun AnalysisBoard(
     activePosition: ChessPosition,
     isEditing: Boolean,
     displayedEngineArrow: BoardArrow?,
-    boardSide: Dp
+    boardSide: Dp,
+    onLongPress: () -> Unit
 ) {
     ChessBoardView(
         position = activePosition,
@@ -431,6 +455,7 @@ private fun AnalysisBoard(
         onPieceDrop = game::onPieceDrop,
         onPromotionSelect = game::completePromotion,
         onPromotionCancel = game::cancelPromotion,
+        onLongPress = if (isEditing) null else onLongPress,
         modifier = Modifier.size(boardSide)
     )
 }

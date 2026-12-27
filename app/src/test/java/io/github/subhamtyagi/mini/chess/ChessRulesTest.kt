@@ -707,6 +707,33 @@ class ChessRulesTest {
         )
         assertEquals(MoveQuality.MISTAKE, blackMistake?.quality)
         assertEquals("c5", blackMistake?.bestMoveSan)
+
+        // Still-winning move (+9.0 -> +6.5) should not be flagged as a blunder
+        val stillWinning = MoveEvaluator.evaluateMove(
+            parentEval = NodeEval(whiteCp = 900, whiteMate = null, bestMoveUci = "d2d4", depth = 12),
+            currentEval = NodeEval(whiteCp = 650, whiteMate = null, bestMoveUci = "e7e5", depth = 12),
+            parentPos = start,
+            playedMove = e4Move
+        )
+        assertEquals(MoveQuality.GOOD, stillWinning?.quality)
+
+        // Slower forced mate (+M2 -> +M5) is not a blunder
+        val slowerMate = MoveEvaluator.evaluateMove(
+            parentEval = NodeEval(whiteCp = null, whiteMate = 2, bestMoveUci = "d2d4", depth = 12),
+            currentEval = NodeEval(whiteCp = null, whiteMate = 5, bestMoveUci = "e7e5", depth = 12),
+            parentPos = start,
+            playedMove = e4Move
+        )
+        assertEquals(MoveQuality.GOOD, slowerMate?.quality)
+
+        // Dropping a forced mate to a losing position is a blunder
+        val lostMate = MoveEvaluator.evaluateMove(
+            parentEval = NodeEval(whiteCp = null, whiteMate = 2, bestMoveUci = "d2d4", depth = 12),
+            currentEval = NodeEval(whiteCp = -150, whiteMate = null, bestMoveUci = "e7e5", depth = 12),
+            parentPos = start,
+            playedMove = e4Move
+        )
+        assertEquals(MoveQuality.BLUNDER, lostMate?.quality)
     }
 
     @Test

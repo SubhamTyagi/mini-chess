@@ -18,11 +18,18 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            // Ship ARM ABIs for physical Android devices (excludes emulator-only x86/x86_64 .so libs).
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -38,6 +45,24 @@ android {
     }
     androidResources {
         noCompress += "tflite"
+        // App only provides English strings; drop unused library translations.
+        localeFilters += listOf("en")
+    }
+    packaging {
+        jniLibs {
+            // Compress native libraries in the APK for significantly smaller download size.
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/**/LICENSE*",
+                "META-INF/**/NOTICE*",
+                "META-INF/*.version",
+                "META-INF/versions/**",
+                "DebugProbesKt.bin"
+            )
+        }
     }
 }
 

@@ -13,15 +13,21 @@
     <string name="common_copy">Copy</string>
     <string name="common_load">Load</string>
     <string name="common_stop">Stop</string>
-    <string name="common_scan">Scan</string>
+    <string name="common_scan">Computer analysis</string>
     <string name="common_white">White</string>
     <string name="common_black">Black</string>
     <string name="common_unknown">Unknown</string>
 
     <!-- Permissions & Notification -->
-    <string name="overlay_permission_title">Overlay Permission Required</string>
+    <string name="overlay_permission_title">Permissions</string>
+    <string name="overlay_card_title">Overlay Permission</string>
     <string name="overlay_permission_message">Allow Chess Analysis Mini to draw over other apps so it can float above your chess book.</string>
-    <string name="overlay_grant_permission">Grant Permission</string>
+    <string name="overlay_grant_permission">Grant Overlay Permission</string>
+    <string name="notification_permission_title">Notification Permission</string>
+    <string name="notification_permission_message">Allow notifications to show engine CPU and battery alerts while Stockfish is running.</string>
+    <string name="notification_grant_permission">Allow Notifications</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permission_continue">Continue to App</string>
     <string name="notification_channel_name">Engine CPU Monitor</string>
     <string name="engine_notif_title_playing">Playing vs Stockfish — High CPU</string>
     <string name="engine_notif_title_analyzing">Stockfish analysis active — High CPU</string>
@@ -155,6 +161,19 @@
     <string name="import_paste_first">Paste a PGN or FEN first</string>
     <string name="import_invalid_fen">Invalid FEN</string>
     <string name="import_invalid_pgn">Invalid PGN</string>
+
+    <!-- Board Long-Press Export -->
+    <string name="export_board_title">Export</string>
+    <string name="export_pgn_label">PGN</string>
+    <string name="export_fen_label">FEN</string>
+    <string name="export_image_label">Board Image</string>
+    <string name="export_share">Share</string>
+    <string name="export_save">Save</string>
+    <string name="export_copied_pgn">PGN copied</string>
+    <string name="export_copied_fen">FEN copied</string>
+    <string name="export_image_saved">Board image saved to Pictures</string>
+    <string name="export_image_save_failed">Could not save board image</string>
+    <string name="export_share_failed">Could not open share menu</string>
 
     <!-- CPU & Battery Stats Overlay -->
     <string name="stats_title">CPU &amp; Battery Power</string>

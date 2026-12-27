@@ -73,6 +73,7 @@ fun GameAnalyzerScreen(
     // never resets scroll position; switching to a different game starts cleanly at the top.
     val pgnListState = key(game.rootNode) { rememberLazyListState() }
     var showExplorer by remember { mutableStateOf(false) }
+    var showBoardExport by remember { mutableStateOf(false) }
     val captured = remember(game.activeNode, treeVersion) { game.capturedSummary() }
     val explorerMoves = remember(game.activeNode, showExplorer) {
         if (showExplorer) OpeningBook.exploreFrom(game.currentPosition) else emptyList()
@@ -131,6 +132,7 @@ fun GameAnalyzerScreen(
                             onPieceDrop = game::onPieceDrop,
                             onPromotionSelect = game::completePromotion,
                             onPromotionCancel = game::cancelPromotion,
+                            onLongPress = { showBoardExport = true },
                             modifier = Modifier.size(boardSide)
                         )
                     }
@@ -242,6 +244,19 @@ fun GameAnalyzerScreen(
                     onToggleGamesPicker(false)
                 },
                 onDismiss = { onToggleGamesPicker(false) }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showBoardExport,
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.94f, animationSpec = tween(140))
+        ) {
+            BoardExportOverlay(
+                game = game,
+                settings = settings,
+                displayedEngineArrow = activeEngineArrow,
+                onDismiss = { showBoardExport = false }
             )
         }
     }

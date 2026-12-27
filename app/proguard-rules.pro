@@ -1,21 +1,36 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# R8 / ProGuard rules for Chess Analysis Mini (release builds)
+# Applied alongside proguard-android-optimize.txt.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# --- Stockfish JNI bridge ---
+# stockfish-multiplatform-lite ships no consumer ProGuard rules.
+# Preserve JNI native method names and the AndroidX Startup initializer.
+-keep class fr.axl_lvy.stockfish_multiplatform.JniStockfishEngine {
+    native <methods>;
+}
+-keep class fr.axl_lvy.stockfish_multiplatform.StockfishMultiplatformInitializer {
+    public <init>();
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# --- TensorFlow Lite ---
+# Targeted rules instead of keeping all of org.tensorflow.lite.** so R8 can shrink unused code.
+-keep class org.tensorflow.lite.annotations.UsedByReflection
+-keep @org.tensorflow.lite.annotations.UsedByReflection class *
+-keepclassmembers class * {
+    @org.tensorflow.lite.annotations.UsedByReflection *;
+}
+-keepclasseswithmembernames,includedescriptorclasses class org.tensorflow.lite.** {
+    native <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Optional TensorFlow Lite delegate classes not bundled in this APK
+-dontwarn org.tensorflow.lite.gpu.**
+-dontwarn org.tensorflow.lite.flex.**
+
+# --- Release logging cleanup ---
+# Strip verbose/debug/info logs from release bytecode while keeping warnings and errors.
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

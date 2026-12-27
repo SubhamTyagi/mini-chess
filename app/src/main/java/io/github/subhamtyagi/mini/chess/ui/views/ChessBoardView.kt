@@ -2,6 +2,7 @@ package io.github.subhamtyagi.mini.chess.ui.views
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -38,9 +39,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -125,8 +128,10 @@ fun ChessBoardView(
     circles: List<BoardCircle> = emptyList(),
     engineArrow: BoardArrow? = null,
     onToggleArrow: (Square, Square) -> Unit = { _, _ -> },
-    onToggleCircle: (Square) -> Unit = {}
+    onToggleCircle: (Square) -> Unit = {},
+    onLongPress: (() -> Unit)? = null
 ) {
+    val hapticFeedback = LocalHapticFeedback.current
     val currentPosition by rememberUpdatedState(position)
     val currentFlipped by rememberUpdatedState(isFlipped)
     val currentOnTap by rememberUpdatedState(onSquareTap)
@@ -135,6 +140,7 @@ fun ChessBoardView(
     val currentArrowMode by rememberUpdatedState(isArrowMode)
     val currentOnToggleArrow by rememberUpdatedState(onToggleArrow)
     val currentOnToggleCircle by rememberUpdatedState(onToggleCircle)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
 
     var draggingFrom by remember { mutableStateOf<Square?>(null) }
     var draggingPiece by remember { mutableStateOf<Piece?>(null) }
@@ -238,18 +244,42 @@ fun ChessBoardView(
                             )
 
                         var isDragging = false
+                        var longPressTriggered = false
                         var lastPos = down.position
                         var pointerReleased = false
+                        val longPressDeadlineMs = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                        val canLongPress = !arrowMode && !currentEditorMode && currentOnLongPress != null
 
                         try {
                             while (true) {
-                                val event = awaitPointerEvent()
+                                val event = if (canLongPress && !isDragging && !longPressTriggered) {
+                                    val remainingMs = longPressDeadlineMs - SystemClock.uptimeMillis()
+                                    if (remainingMs <= 0L) {
+                                        null
+                                    } else {
+                                        withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                                    }
+                                } else {
+                                    awaitPointerEvent()
+                                }
+                                if (event == null) {
+                                    longPressTriggered = true
+                                    draggingFrom = null
+                                    draggingPiece = null
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentOnLongPress?.invoke()
+                                    continue
+                                }
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 lastPos = change.position
                                 if (!change.pressed) {
                                     pointerReleased = true
                                     change.consume()
                                     break
+                                }
+                                if (longPressTriggered) {
+                                    change.consume()
+                                    continue
                                 }
                                 val dist = (change.position - down.position).getDistance()
                                 if (arrowMode) {
@@ -283,7 +313,7 @@ fun ChessBoardView(
                             arrowDragTo = null
                         }
 
-                        if (!pointerReleased) return@awaitEachGesture
+                        if (!pointerReleased || longPressTriggered) return@awaitEachGesture
                         val endSquare = pointerOffsetToSquare(
                             lastPos.x, lastPos.y, boardW, boardH, currentFlipped
                         )

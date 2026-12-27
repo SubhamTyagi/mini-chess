@@ -3,6 +3,8 @@ package io.github.subhamtyagi.mini.chess.chess.engine
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.Move
 import io.github.subhamtyagi.mini.chess.chess.PieceColor
+import kotlin.math.abs
+import kotlin.math.exp
 
 data class NodeEval(
     val whiteCp: Int?,
@@ -18,11 +20,31 @@ data class NodeEval(
      */
     fun whiteScoreCp(): Int? = when {
         whiteMate != null -> {
-            val dist = kotlin.math.abs(whiteMate).coerceAtMost(50)
-            if (whiteMate > 0) 10_000 - dist * 100 else -10_000 + dist * 100
+            val isWhiteMate = whiteMate > 0 || (whiteMate == 0 && (whiteCp ?: 0) >= 0)
+            val dist = abs(whiteMate).coerceAtMost(50)
+            if (isWhiteMate) 10_000 - dist * 100 else -10_000 + dist * 100
         }
         else -> whiteCp
     }
+
+    /**
+     * Expected win percentage for White (0.0..100.0) using the same logistic curve as the eval bar.
+     */
+    fun whiteWinPercent(): Double? {
+        if (whiteMate != null) {
+            val isWhiteMate = whiteMate > 0 || (whiteMate == 0 && (whiteCp ?: 0) >= 0)
+            return if (isWhiteMate) 100.0 else 0.0
+        }
+        val cp = whiteCp ?: return null
+        val clamped = cp.coerceIn(-1200, 1200)
+        return 100.0 / (1.0 + exp(-0.00368208 * clamped))
+    }
+
+    val isForcedMateForWhite: Boolean
+        get() = whiteMate != null && (whiteMate > 0 || (whiteMate == 0 && (whiteCp ?: 0) > 0))
+
+    val isForcedMateForBlack: Boolean
+        get() = whiteMate != null && (whiteMate < 0 || (whiteMate == 0 && (whiteCp ?: 0) < 0))
 }
 
 enum class MoveQuality(
@@ -57,17 +79,30 @@ object MoveEvaluator {
         }
         val beforeWhite = parentEval.whiteScoreCp() ?: return null
         val afterWhite = currentEval.whiteScoreCp() ?: return null
-        val moverIsWhite = parentPos.sideToMove == PieceColor.WHITE
+        val beforeWinWhite = parentEval.whiteWinPercent() ?: return null
+        val afterWinWhite = currentEval.whiteWinPercent() ?: return null
 
-        val rawLoss = if (moverIsWhite) beforeWhite - afterWhite else afterWhite - beforeWhite
-        val cpLoss = rawLoss.coerceAtLeast(0)
-        val matchedBest = parentEval.bestMoveUci != null && parentEval.bestMoveUci == playedMove.uci
+        val moverIsWhite = parentPos.sideToMove == PieceColor.WHITE
+        val cpLoss = (if (moverIsWhite) beforeWhite - afterWhite else afterWhite - beforeWhite)
+            .coerceAtLeast(0)
+        val winLoss = (if (moverIsWhite) beforeWinWhite - afterWinWhite else afterWinWhite - beforeWinWhite)
+            .coerceAtLeast(0.0)
+
+        val matchedBest = parentEval.bestMoveUci != null &&
+            parentEval.bestMoveUci.equals(playedMove.uci, ignoreCase = true)
+
+        val stayedWinningMate = if (moverIsWhite) {
+            parentEval.isForcedMateForWhite && currentEval.isForcedMateForWhite
+        } else {
+            parentEval.isForcedMateForBlack && currentEval.isForcedMateForBlack
+        }
 
         val quality = when {
-            matchedBest || cpLoss <= 10 -> MoveQuality.BEST
-            cpLoss >= 250 -> MoveQuality.BLUNDER
-            cpLoss >= 120 -> MoveQuality.MISTAKE
-            cpLoss >= 50 -> MoveQuality.INACCURACY
+            matchedBest || (winLoss <= 1.0 && cpLoss <= 15) -> MoveQuality.BEST
+            stayedWinningMate -> MoveQuality.GOOD
+            winLoss >= 20.0 -> MoveQuality.BLUNDER
+            winLoss >= 10.0 -> MoveQuality.MISTAKE
+            winLoss >= 5.0 -> MoveQuality.INACCURACY
             else -> MoveQuality.GOOD
         }
 

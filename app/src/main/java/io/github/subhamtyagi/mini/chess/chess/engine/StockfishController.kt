@@ -201,7 +201,7 @@ class StockfishController(
                 val result = withContext(Dispatchers.IO) {
                     sf.setPosition(fen = fen)
                     sf.search(depth = depthLimit) { info ->
-                        if (info.pv.isEmpty() || info.depth == null) return@search
+                        if (info.pv.isEmpty() || info.depth == null || info.bound != null) return@search
                         val pvIndex = info.multiPV ?: 1
                         val (whiteCp, whiteMate) = EngineHelpers.normalizeScoreForWhite(
                             info.score,
@@ -483,7 +483,7 @@ class StockfishController(
     }
 
     /**
-     * Runs a fast background Stockfish pass across the mainline of the current game to populate
+     * Runs a Stockfish pass across the mainline of the current game to populate
      * interactive move evaluation badges (★, ?!, ?, ??) without modifying the PGN.
      */
     fun scanCurrentGame() {
@@ -494,23 +494,37 @@ class StockfishController(
         }
         val nodes = mutableListOf<io.github.subhamtyagi.mini.chess.chess.MoveNode>()
         var cur: io.github.subhamtyagi.mini.chess.chess.MoveNode? = game.rootNode
-        while (cur != null && nodes.size < 160) {
+        while (cur != null && nodes.size < MAX_SCAN_PLIES) {
             nodes.add(cur)
             cur = cur.children.firstOrNull()
         }
         if (nodes.size < 2) return
 
+        val previousSearchJob = searchJob
         stopCurrentSearch()
+        game.clearNodeEvals()
         game.isScanningGame = true
         game.scanProgress = 0 to nodes.size
 
+        val rootFen = game.rootNode.position.toFen()
+        val scanRootFen = rootFen.takeUnless { it == ChessPosition.STARTING_FEN }
+        val scanDepth = (if (settings.engineDepth <= 0) DEFAULT_SCAN_DEPTH else settings.engineDepth)
+            .coerceIn(MIN_SCAN_DEPTH, MAX_SCAN_DEPTH)
+
         scanJob = scope.launch {
             try {
+                // Wait for any cancelled analysis search to finish unwinding before scanning.
+                previousSearchJob?.join()
+
                 val sf = ensureEngine() ?: run {
                     game.isScanningGame = false
                     game.scanProgress = null
                     return@launch
                 }
+                withContext(Dispatchers.IO) {
+                    sf.postMessage("ucinewgame")
+                }
+                lastAppliedConfig = null
                 applyOptions(
                     sf = sf,
                     threads = settings.engineThreads,
@@ -522,20 +536,31 @@ class StockfishController(
                 )
                 game.engineState = EngineState.THINKING
 
+                val movesUci = ArrayList<String>(nodes.size)
+                val seenPositionCounts = mutableMapOf<String, Int>()
                 for ((index, node) in nodes.withIndex()) {
                     if (isPaused || !game.isScanningGame) break
+                    if (index > 0) {
+                        node.move?.uci?.let { movesUci.add(it) }
+                    }
                     game.scanProgress = (index + 1) to nodes.size
+
                     val pos = node.position
-                    val status = pos.gameStatus(1)
+                    val posKey = pos.positionKey()
+                    val repCount = (seenPositionCounts[posKey] ?: 0) + 1
+                    seenPositionCounts[posKey] = repCount
+                    val status = pos.gameStatus(repCount)
                     if (status.isGameOver) {
                         val mateScore = when (status) {
-                            io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_WHITE -> 0
+                            io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_WHITE,
                             io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_BLACK -> 0
                             else -> null
                         }
-                        val whiteCp = if (status == io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_WHITE) 10_000
-                        else if (status == io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_BLACK) -10_000
-                        else 0
+                        val whiteCp = when (status) {
+                            io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_WHITE -> 10_000
+                            io.github.subhamtyagi.mini.chess.chess.GameStatus.CHECKMATE_BLACK -> -10_000
+                            else -> 0
+                        }
                         game.recordNodeEval(
                             node.id,
                             NodeEval(whiteCp = whiteCp, whiteMate = mateScore, bestMoveUci = null, depth = 99)
@@ -543,28 +568,51 @@ class StockfishController(
                         continue
                     }
 
-                    val fen = pos.toFen()
-                    var lastCp: Int? = null
-                    var lastMate: Int? = null
-                    var lastDepth = 0
+                    var exactCp: Int? = null
+                    var exactMate: Int? = null
+                    var exactDepth = -1
+                    var exactPvBest: String? = null
+
+                    var fallbackCp: Int? = null
+                    var fallbackMate: Int? = null
+                    var fallbackDepth = -1
+
                     val result = withContext(Dispatchers.IO) {
-                        sf.setPosition(fen = fen)
-                        sf.search(depth = 8, moveTime = 140L) { info ->
+                        // Pass full move history so Stockfish evaluates repetitions and 50-move rule correctly.
+                        sf.setPosition(fen = scanRootFen, moves = movesUci)
+                        sf.search(depth = scanDepth, moveTime = SCAN_MOVE_TIME_MS) { info ->
+                            if ((info.multiPV ?: 1) != 1 || info.depth == null) return@search
+                            val d = info.depth ?: return@search
                             val (wc, wm) = EngineHelpers.normalizeScoreForWhite(info.score, pos.sideToMove)
-                            if (wc != null || wm != null) {
-                                lastCp = wc
-                                lastMate = wm
+                            if (wc == null && wm == null) return@search
+
+                            if (info.bound == null && info.pv.isNotEmpty() && d >= exactDepth) {
+                                exactCp = wc
+                                exactMate = wm
+                                exactDepth = d
+                                exactPvBest = info.pv.firstOrNull()
+                            } else if (d >= fallbackDepth) {
+                                fallbackCp = wc
+                                fallbackMate = wm
+                                fallbackDepth = d
                             }
-                            info.depth?.let { lastDepth = it }
                         }
                     }
+
+                    val chosenCp = if (exactDepth >= 0) exactCp else fallbackCp
+                    val chosenMate = if (exactDepth >= 0) exactMate else fallbackMate
+                    val chosenDepth = if (exactDepth >= 0) exactDepth else fallbackDepth
+                    val bestMove = result.bestMove
+                        .takeIf { it.isNotBlank() && it != "(none)" }
+                        ?: exactPvBest
+
                     game.recordNodeEval(
                         node.id,
                         NodeEval(
-                            whiteCp = lastCp,
-                            whiteMate = lastMate,
-                            bestMoveUci = result.bestMove.takeIf { it.isNotBlank() && it != "(none)" },
-                            depth = lastDepth.coerceAtLeast(1)
+                            whiteCp = chosenCp,
+                            whiteMate = chosenMate,
+                            bestMoveUci = bestMove,
+                            depth = chosenDepth.coerceAtLeast(1)
                         )
                     )
                 }
@@ -654,5 +702,10 @@ class StockfishController(
         private const val TAG = "StockfishController"
         private const val MAX_BOOK_PLY = 16
         private const val BOOK_REPLY_DELAY_MS = 220L
+        private const val MAX_SCAN_PLIES = 300
+        private const val MIN_SCAN_DEPTH = 10
+        private const val DEFAULT_SCAN_DEPTH = 12
+        private const val MAX_SCAN_DEPTH = 14
+        private const val SCAN_MOVE_TIME_MS = 500L
     }
 }
