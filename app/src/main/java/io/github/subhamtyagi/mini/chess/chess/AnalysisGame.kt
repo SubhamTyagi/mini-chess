@@ -33,13 +33,12 @@ class AnalysisGame {
     private var nextNodeId = 1
     private var nextTempNodeId = -1
     private val preferredNextByNodeId = mutableMapOf<Int, Int>()
+    private val annotations = BoardAnnotationsController()
 
     var headers by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
-    var rootNode by mutableStateOf(
-        MoveNode(id = 0, position = ChessPosition.startingPosition())
-    )
+    var rootNode by mutableStateOf(MoveNode(id = 0, position = ChessPosition.startingPosition()))
         private set
 
     var currentNode by mutableStateOf(rootNode)
@@ -70,17 +69,13 @@ class AnalysisGame {
         private set
 
     var isFlipped by mutableStateOf(false)
-    var arrowDrawMode by mutableStateOf(ArrowDrawMode.OFF)
-    val isArrowMode: Boolean
-        get() = arrowDrawMode != ArrowDrawMode.OFF
-    var arrows by mutableStateOf<List<BoardArrow>>(emptyList())
-        private set
-    var circles by mutableStateOf<List<BoardCircle>>(emptyList())
-        private set
+    var arrowDrawMode: ArrowDrawMode
+        get() = annotations.arrowDrawMode
+        set(value) { annotations.arrowDrawMode = value }
+    val isArrowMode: Boolean get() = annotations.isArrowMode
+    val arrows: List<BoardArrow> get() = annotations.arrows
+    val circles: List<BoardCircle> get() = annotations.circles
 
-    private var lastNumberedSide: PieceColor? = null
-    private var currentArrowStep: Int = 0
-    private var sameStepSideCount: Int = 0
     var selectedSquare by mutableStateOf<Square?>(null)
     var legalTargets by mutableStateOf<List<Move>>(emptyList())
     var pendingPromotion by mutableStateOf<PendingPromotion?>(null)
@@ -96,7 +91,9 @@ class AnalysisGame {
     var engineState by mutableStateOf(EngineState.STOPPED)
     var engineLines by mutableStateOf<List<EngineLine>>(emptyList())
     var engineArrow by mutableStateOf<BoardArrow?>(null)
-    var hintArrow by mutableStateOf<BoardArrow?>(null)
+    var hintArrow: BoardArrow?
+        get() = annotations.hintArrow
+        set(value) { annotations.hintArrow = value }
     var engineError by mutableStateOf<String?>(null)
     var whiteClockMs by mutableStateOf<Long?>(null)
     var blackClockMs by mutableStateOf<Long?>(null)
@@ -108,6 +105,24 @@ class AnalysisGame {
         private set
     var isScanningGame by mutableStateOf(false)
     var scanProgress by mutableStateOf<Pair<Int, Int>?>(null)
+
+    // Board Editor state
+    var editorPosition by mutableStateOf(ChessPosition.startingPosition())
+    var editorBrush by mutableStateOf<Piece?>(Piece(PieceColor.WHITE, PieceType.PAWN))
+    var editorError by mutableStateOf<String?>(null)
+
+    val isUserTurn: Boolean
+        get() = !gameStatus().isGameOver &&
+            (gameMode != GameMode.PLAY_VS_ENGINE || currentPosition.sideToMove == playerColor)
+
+    val currentPosition: ChessPosition get() = activeNode.position
+    val lastMove: Move? get() = activeNode.move
+    val canGoBack: Boolean
+        get() = if (hasTempMoves) tempIndex >= 0 || currentNode.parent != null else currentNode.parent != null
+    val canGoForward: Boolean
+        get() = if (hasTempMoves) tempIndex < tempNodes.lastIndex else currentNode.children.isNotEmpty()
+
+    // --- Evaluation cache ---
 
     fun recordNodeEval(nodeId: Int, eval: NodeEval) {
         val existing = nodeEvals[nodeId]
@@ -132,26 +147,7 @@ class AnalysisGame {
         )
     }
 
-    val isUserTurn: Boolean
-        get() = !gameStatus().isGameOver &&
-            (gameMode != GameMode.PLAY_VS_ENGINE || currentPosition.sideToMove == playerColor)
-
-    // Board Editor state
-    var editorPosition by mutableStateOf(ChessPosition.startingPosition())
-    var editorBrush by mutableStateOf<Piece?>(Piece(PieceColor.WHITE, PieceType.PAWN))
-    var editorError by mutableStateOf<String?>(null)
-
-    val currentPosition: ChessPosition
-        get() = activeNode.position
-
-    val lastMove: Move?
-        get() = activeNode.move
-
-    val canGoBack: Boolean
-        get() = if (hasTempMoves) tempIndex >= 0 || currentNode.parent != null else currentNode.parent != null
-
-    val canGoForward: Boolean
-        get() = if (hasTempMoves) tempIndex < tempNodes.lastIndex else currentNode.children.isNotEmpty()
+    // --- Status & queries ---
 
     fun gameStatus(): GameStatus {
         resignedBy?.let { loser ->
@@ -175,123 +171,31 @@ class AnalysisGame {
         isFlipped = !isFlipped
     }
 
+    // --- Arrows & circles (delegated to BoardAnnotationsController) ---
+
     fun toggleArrowMode() {
-        arrowDrawMode = when (arrowDrawMode) {
-            ArrowDrawMode.OFF -> ArrowDrawMode.NORMAL
-            ArrowDrawMode.NORMAL -> ArrowDrawMode.NUMBERED
-            ArrowDrawMode.NUMBERED -> ArrowDrawMode.OFF
-        }
-        if (arrowDrawMode != ArrowDrawMode.OFF) {
+        if (annotations.cycleArrowMode() != ArrowDrawMode.OFF) {
             clearSelection()
-            if (activePanel == OverlayPanel.EDITOR) {
-                activePanel = OverlayPanel.NONE
-            }
+            if (activePanel == OverlayPanel.EDITOR) activePanel = OverlayPanel.NONE
         }
     }
 
-    fun disableArrowMode() {
-        arrowDrawMode = ArrowDrawMode.OFF
-    }
+    fun disableArrowMode() = annotations.disableArrowMode()
 
-    /**
-     * Handles a user arrow drag gesture according to [arrowDrawMode]:
-     * - [ArrowDrawMode.NORMAL]: draws/toggles an unnumbered arrow using [colorMode].
-     * - [ArrowDrawMode.NUMBERED]: assigns a sequence number (1, 2, 3...) that increments
-     *   whenever the side changes (White <-> Black). Additional arrows for the SAME side
-     *   before switching keep the same number but cycle through distinct colors.
-     */
-    fun drawUserArrow(from: Square, to: Square, colorMode: ArrowColorMode): Boolean {
-        if (from == to) return false
-        if (arrowDrawMode == ArrowDrawMode.NUMBERED) {
-            val existing = arrows.firstOrNull { it.from == from && it.to == to }
-            if (existing != null) {
-                arrows = arrows.filterNot { it.from == from && it.to == to }
-                if (arrows.none { it.number != null }) {
-                    resetArrowNumbering()
-                }
-                return true
-            }
-            if (!currentPosition.isValidArrowMove(from, to)) {
-                return false
-            }
-            val side = currentPosition[from]?.color
-            if (currentArrowStep == 0 || lastNumberedSide == null) {
-                currentArrowStep = 1
-                sameStepSideCount = 0
-                lastNumberedSide = side
-            } else if (side != null && side != lastNumberedSide) {
-                currentArrowStep += 1
-                sameStepSideCount = 0
-                lastNumberedSide = side
-            } else {
-                sameStepSideCount += 1
-            }
-            val palette = if (side == PieceColor.BLACK) BLACK_NUMBERED_PALETTE else WHITE_NUMBERED_PALETTE
-            val color = palette[sameStepSideCount % palette.size]
-            arrows = arrows + BoardArrow(from, to, color, number = currentArrowStep)
-            return true
-        }
-        return toggleArrow(from, to, resolveArrowColor(from, colorMode))
-    }
+    fun drawUserArrow(from: Square, to: Square, colorMode: ArrowColorMode): Boolean =
+        annotations.drawUserArrow(currentPosition, from, to, colorMode)
 
-    private fun resetArrowNumbering() {
-        lastNumberedSide = null
-        currentArrowStep = 0
-        sameStepSideCount = 0
-    }
+    fun resolveArrowColor(originSquare: Square, mode: ArrowColorMode): ArrowColor =
+        annotations.resolveArrowColor(currentPosition, originSquare, mode)
 
-    fun resolveArrowColor(originSquare: Square, mode: ArrowColorMode): ArrowColor = when (mode) {
-        ArrowColorMode.AUTO -> when (currentPosition[originSquare]?.color) {
-            PieceColor.WHITE -> ArrowColor.GREEN
-            PieceColor.BLACK -> ArrowColor.RED
-            null -> ArrowColor.BLUE
-        }
-        ArrowColorMode.GREEN -> ArrowColor.GREEN
-        ArrowColorMode.RED -> ArrowColor.RED
-        ArrowColorMode.BLUE -> ArrowColor.BLUE
-        ArrowColorMode.ORANGE -> ArrowColor.ORANGE
-    }
+    fun toggleArrow(from: Square, to: Square, color: ArrowColor, number: Int? = null): Boolean =
+        annotations.toggleArrow(currentPosition, from, to, color, number)
 
-    fun toggleArrow(from: Square, to: Square, color: ArrowColor, number: Int? = null): Boolean {
-        if (from == to) return false
-        val existing = arrows.firstOrNull { it.from == from && it.to == to }
-        if (existing != null) {
-            arrows = if (existing.color == color) {
-                arrows.filterNot { it.from == from && it.to == to }
-            } else {
-                arrows.map { if (it.from == from && it.to == to) BoardArrow(from, to, color, number ?: it.number) else it }
-            }
-            if (arrows.none { it.number != null }) {
-                resetArrowNumbering()
-            }
-            return true
-        }
-        if (!currentPosition.isValidArrowMove(from, to)) {
-            return false
-        }
-        arrows = arrows + BoardArrow(from, to, color, number)
-        return true
-    }
+    fun toggleCircle(square: Square, color: ArrowColor) = annotations.toggleCircle(square, color)
 
-    fun toggleCircle(square: Square, color: ArrowColor) {
-        val existing = circles.firstOrNull { it.square == square }
-        circles = if (existing != null) {
-            if (existing.color == color) {
-                circles.filterNot { it.square == square }
-            } else {
-                circles.map { if (it.square == square) BoardCircle(square, color) else it }
-            }
-        } else {
-            circles + BoardCircle(square, color)
-        }
-    }
+    fun clearAnnotations() = annotations.clear()
 
-    fun clearAnnotations() {
-        if (arrows.isNotEmpty()) arrows = emptyList()
-        if (circles.isNotEmpty()) circles = emptyList()
-        if (hintArrow != null) hintArrow = null
-        resetArrowNumbering()
-    }
+    // --- Play vs Stockfish mode ---
 
     fun startPlayVsEngine(sideChoice: PlaySideChoice, fromCurrentPosition: Boolean) {
         val chosenColor = when (sideChoice) {
@@ -300,38 +204,23 @@ class AnalysisGame {
             PlaySideChoice.RANDOM -> if (Random.nextBoolean()) PieceColor.WHITE else PieceColor.BLACK
         }
         val startPos = if (fromCurrentPosition) currentPosition else ChessPosition.startingPosition()
-        val startPly = (startPos.fullMoveNumber - 1) * 2 +
-            if (startPos.sideToMove == PieceColor.BLACK) 1 else 0
-
-        headers = mapOf(
-            "White" to if (chosenColor == PieceColor.WHITE) "You" else "Stockfish",
-            "Black" to if (chosenColor == PieceColor.BLACK) "You" else "Stockfish"
-        )
-        nextNodeId = 1
-        val root = MoveNode(id = 0, position = startPos, ply = startPly)
-        rootNode = root
-        currentNode = root
+        val startPly = startingPlyOf(startPos)
         playerColor = chosenColor
-        gameMode = GameMode.PLAY_VS_ENGINE
         isFlipped = chosenColor == PieceColor.BLACK
         arrowDrawMode = ArrowDrawMode.OFF
-        resignedBy = null
-        engineLines = emptyList()
-        engineArrow = null
-        hintArrow = null
-        engineError = null
-        clearNodeEvals()
-        clearTempState()
-        preferredNextByNodeId.clear()
-        clearAnnotations()
-        clearSelection()
-        activePanel = OverlayPanel.NONE
-        treeVersion++
+        replaceGameTree(
+            newRoot = MoveNode(id = 0, position = startPos, ply = startPly),
+            newHeaders = mapOf(
+                "White" to if (chosenColor == PieceColor.WHITE) "You" else "Stockfish",
+                "Black" to if (chosenColor == PieceColor.BLACK) "You" else "Stockfish"
+            ),
+            newNextNodeId = 1,
+            newMode = GameMode.PLAY_VS_ENGINE
+        )
     }
 
     fun resignPlayGame() {
-        if (gameMode != GameMode.PLAY_VS_ENGINE) return
-        if (gameStatus().isGameOver) return
+        if (gameMode != GameMode.PLAY_VS_ENGINE || gameStatus().isGameOver) return
         resignedBy = playerColor
         hintArrow = null
         engineArrow = null
@@ -346,29 +235,26 @@ class AnalysisGame {
         blackClockMs = null
         hintArrow = null
         engineError = null
-        if (activePanel == OverlayPanel.RESOURCE_STATS) {
-            activePanel = OverlayPanel.NONE
-        }
+        if (activePanel == OverlayPanel.RESOURCE_STATS) activePanel = OverlayPanel.NONE
         clearSelection()
         treeVersion++
     }
 
     fun takebackInPlayMode(): Boolean {
         if (gameMode != GameMode.PLAY_VS_ENGINE) return false
-        val target = if (resignedBy != null || currentPosition.sideToMove == playerColor) {
-            // Undo engine's reply AND user's move (or clear resignation)
-            if (resignedBy != null) {
-                resignedBy = null
-                clearSelection()
-                treeVersion++
-                return true
-            }
+        if (resignedBy != null) {
+            resignedBy = null
+            clearSelection()
+            treeVersion++
+            return true
+        }
+        // Undo engine's reply + user's move if it's the user's turn, else just user's move.
+        val target = if (currentPosition.sideToMove == playerColor) {
             currentNode.parent?.parent ?: currentNode.parent
         } else {
-            // Engine is still thinking: undo user's move
             currentNode.parent
         } ?: return false
-        // Prune the undone branch from the play line
+
         var branch = currentNode
         while (branch.parent != null && branch.parent != target) {
             branch = branch.parent
@@ -381,6 +267,8 @@ class AnalysisGame {
         treeVersion++
         return true
     }
+
+    // --- Moves & selection ---
 
     fun playMoveFromUci(uci: String): Boolean {
         val move = EngineHelpers.parseUciMove(currentPosition, uci) ?: return false
@@ -445,11 +333,7 @@ class AnalysisGame {
         }
         if (from == to) return
         val moves = activeNode.position.legalMovesFrom(from).filter { it.to == to }
-        if (moves.isNotEmpty()) {
-            attemptMove(from, to, moves)
-        } else {
-            clearSelection()
-        }
+        if (moves.isNotEmpty()) attemptMove(from, to, moves) else clearSelection()
     }
 
     private fun attemptMove(from: Square, to: Square, matchingMoves: List<Move>) {
@@ -467,9 +351,7 @@ class AnalysisGame {
         val move = activeNode.position.legalMovesFrom(pending.from)
             .firstOrNull { it.to == pending.to && it.promotion == pieceType }
         pendingPromotion = null
-        if (move != null) {
-            playMove(move)
-        }
+        if (move != null) playMove(move)
     }
 
     fun cancelPromotion() {
@@ -478,24 +360,7 @@ class AnalysisGame {
 
     fun playMove(move: Move): Boolean {
         if (tempMovesEnabled && gameMode == GameMode.ANALYSIS) {
-            val baseNode = activeNode
-            val nextPos = baseNode.position.applyMove(move) ?: return false
-            val san = baseNode.position.toSan(move)
-            val prefixList = if (tempIndex in tempNodes.indices) tempNodes.take(tempIndex + 1) else emptyList()
-            val tempNode = MoveNode(
-                id = nextTempNodeId--,
-                position = nextPos,
-                move = move,
-                san = san,
-                ply = baseNode.ply + 1,
-                parent = baseNode
-            )
-            val updated = prefixList + tempNode
-            tempNodes = updated
-            tempIndex = updated.lastIndex
-            clearAnnotations()
-            clearSelection()
-            return true
+            return playTempMove(move)
         }
         val existing = currentNode.findChildByMove(move)
         if (existing != null) {
@@ -505,12 +370,11 @@ class AnalysisGame {
             return true
         }
         val nextPos = currentNode.position.applyMove(move) ?: return false
-        val san = currentNode.position.toSan(move)
         val node = MoveNode(
             id = nextNodeId++,
             position = nextPos,
             move = move,
-            san = san,
+            san = currentNode.position.toSan(move),
             ply = currentNode.ply + 1,
             parent = currentNode
         )
@@ -521,6 +385,28 @@ class AnalysisGame {
         clearSelection()
         return true
     }
+
+    private fun playTempMove(move: Move): Boolean {
+        val baseNode = activeNode
+        val nextPos = baseNode.position.applyMove(move) ?: return false
+        val prefixList = if (tempIndex in tempNodes.indices) tempNodes.take(tempIndex + 1) else emptyList()
+        val tempNode = MoveNode(
+            id = nextTempNodeId--,
+            position = nextPos,
+            move = move,
+            san = baseNode.position.toSan(move),
+            ply = baseNode.ply + 1,
+            parent = baseNode
+        )
+        val updated = prefixList + tempNode
+        tempNodes = updated
+        tempIndex = updated.lastIndex
+        clearAnnotations()
+        clearSelection()
+        return true
+    }
+
+    // --- Navigation & tree edits ---
 
     private fun clearTempState() {
         if (tempNodes.isNotEmpty()) tempNodes = emptyList()
@@ -640,23 +526,25 @@ class AnalysisGame {
         val parent = node.parent ?: return
         val currentPath = currentNode.pathFromRoot()
         parent.children.remove(node)
-        if (node in currentPath) {
-            currentNode = parent
-        }
+        if (node in currentPath) currentNode = parent
         treeVersion++
         clearSelection()
     }
 
-    fun resetGame() {
-        headers = emptyMap()
-        nextNodeId = 1
-        val root = MoveNode(id = 0, position = ChessPosition.startingPosition())
-        rootNode = root
-        currentNode = root
-        treeVersion++
-        gameMode = GameMode.ANALYSIS
+    // --- Import / Export / Session persistence ---
+
+    private fun replaceGameTree(
+        newRoot: MoveNode,
+        newHeaders: Map<String, String>,
+        newNextNodeId: Int,
+        newMode: GameMode
+    ) {
+        headers = newHeaders
+        rootNode = newRoot
+        currentNode = newRoot
+        nextNodeId = newNextNodeId
+        gameMode = newMode
         resignedBy = null
-        arrowDrawMode = ArrowDrawMode.OFF
         engineLines = emptyList()
         engineArrow = null
         engineError = null
@@ -666,6 +554,20 @@ class AnalysisGame {
         clearAnnotations()
         clearSelection()
         activePanel = OverlayPanel.NONE
+        treeVersion++
+    }
+
+    private fun startingPlyOf(pos: ChessPosition): Int =
+        (pos.fullMoveNumber - 1) * 2 + if (pos.sideToMove == PieceColor.BLACK) 1 else 0
+
+    fun resetGame() {
+        arrowDrawMode = ArrowDrawMode.OFF
+        replaceGameTree(
+            newRoot = MoveNode(id = 0, position = ChessPosition.startingPosition()),
+            newHeaders = emptyMap(),
+            newNextNodeId = 1,
+            newMode = GameMode.ANALYSIS
+        )
     }
 
     fun importFen(fen: String): Result<Unit> {
@@ -674,65 +576,35 @@ class AnalysisGame {
         if (validationError != null) {
             return Result.failure(IllegalArgumentException(validationError))
         }
-        val startPly = (pos.fullMoveNumber - 1) * 2 +
-            if (pos.sideToMove == PieceColor.BLACK) 1 else 0
-        headers = emptyMap()
-        nextNodeId = 1
-        val root = MoveNode(id = 0, position = pos, ply = startPly)
-        rootNode = root
-        currentNode = root
-        treeVersion++
-        gameMode = GameMode.ANALYSIS
-        resignedBy = null
-        engineLines = emptyList()
-        engineArrow = null
-        engineError = null
-        clearNodeEvals()
-        clearTempState()
-        preferredNextByNodeId.clear()
-        clearAnnotations()
-        clearSelection()
-        activePanel = OverlayPanel.NONE
+        replaceGameTree(
+            newRoot = MoveNode(id = 0, position = pos, ply = startingPlyOf(pos)),
+            newHeaders = emptyMap(),
+            newNextNodeId = 1,
+            newMode = GameMode.ANALYSIS
+        )
         return Result.success(Unit)
     }
 
     fun importPgn(pgn: String): Result<Unit> {
         val parsed = PgnParser.parse(pgn).getOrElse { return Result.failure(it) }
-        headers = parsed.headers
-        rootNode = parsed.root
-        nextNodeId = parsed.nextNodeId
-        // Start at the beginning of the imported game so the user can step through it like a book!
-        currentNode = parsed.root
-        treeVersion++
-        gameMode = GameMode.ANALYSIS
-        resignedBy = null
-        engineLines = emptyList()
-        engineArrow = null
-        engineError = null
-        clearNodeEvals()
-        clearTempState()
-        preferredNextByNodeId.clear()
-        clearAnnotations()
-        clearSelection()
-        activePanel = OverlayPanel.NONE
+        replaceGameTree(
+            newRoot = parsed.root,
+            newHeaders = parsed.headers,
+            newNextNodeId = parsed.nextNodeId,
+            newMode = GameMode.ANALYSIS
+        )
         return Result.success(Unit)
     }
 
     fun exportFen(): String = activeNode.position.toFen()
-
     fun exportNodePath(): List<Int> = MoveTreePaths.computePath(currentNode)
 
     fun restoreNodePath(path: List<Int>) {
-        if (path.isEmpty()) {
-            jumpToNode(rootNode)
-            return
-        }
-        val target = MoveTreePaths.resolvePath(rootNode, path)
+        val target = if (path.isEmpty()) rootNode else MoveTreePaths.resolvePath(rootNode, path)
         jumpToNode(target)
     }
 
-    fun exportTempMovesUci(): List<String> =
-        tempNodes.mapNotNull { it.move?.uci }
+    fun exportTempMovesUci(): List<String> = tempNodes.mapNotNull { it.move?.uci }
 
     fun restoreTempMoves(uciMoves: List<String>, activeIndex: Int) {
         if (!tempMovesEnabled || uciMoves.isEmpty()) {
@@ -744,12 +616,11 @@ class AnalysisGame {
         for (uci in uciMoves) {
             val move = EngineHelpers.parseUciMove(base.position, uci) ?: break
             val nextPos = base.position.applyMove(move) ?: break
-            val san = base.position.toSan(move)
             val node = MoveNode(
                 id = nextTempNodeId--,
                 position = nextPos,
                 move = move,
-                san = san,
+                san = base.position.toSan(move),
                 ply = base.ply + 1,
                 parent = base
             )
@@ -845,28 +716,5 @@ class AnalysisGame {
             return false
         }
         return importFen(editorPosition.toFen()).isSuccess
-    }
-
-    companion object {
-        private val WHITE_NUMBERED_PALETTE = listOf(
-            ArrowColor.GREEN,
-            ArrowColor.BLUE,
-            ArrowColor.TEAL,
-            ArrowColor.ORANGE,
-            ArrowColor.PURPLE,
-            ArrowColor.YELLOW,
-            ArrowColor.PINK,
-            ArrowColor.RED
-        )
-        private val BLACK_NUMBERED_PALETTE = listOf(
-            ArrowColor.RED,
-            ArrowColor.ORANGE,
-            ArrowColor.PURPLE,
-            ArrowColor.PINK,
-            ArrowColor.YELLOW,
-            ArrowColor.TEAL,
-            ArrowColor.BLUE,
-            ArrowColor.GREEN
-        )
     }
 }

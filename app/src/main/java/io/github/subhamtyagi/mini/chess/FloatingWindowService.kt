@@ -6,50 +6,37 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Outline
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
 import android.view.ContextThemeWrapper
-import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
-import android.widget.ImageView
-import android.widget.RelativeLayout
-import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
-import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
-import io.github.subhamtyagi.mini.chess.chess.ArrowDrawMode
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameSessionStore
-import io.github.subhamtyagi.mini.chess.chess.GameStatus
 import io.github.subhamtyagi.mini.chess.chess.OverlayPanel
-import io.github.subhamtyagi.mini.chess.chess.PieceColor
 import io.github.subhamtyagi.mini.chess.chess.engine.EngineActivityMode
 import io.github.subhamtyagi.mini.chess.chess.engine.EngineNotificationController
 import io.github.subhamtyagi.mini.chess.chess.engine.GameMode
@@ -68,7 +55,6 @@ import io.github.subhamtyagi.mini.chess.utils.createLayoutParams
 import io.github.subhamtyagi.mini.chess.utils.dpToPx
 import io.github.subhamtyagi.mini.chess.utils.updateWindowFocusability
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 
 /**
  * Owns the floating chessboard overlay window, [FloatingBubble], [StockfishController],
@@ -180,7 +166,6 @@ class FloatingWindowService : Service() {
         val fen = rawFen.trim()
         if (fen.isEmpty()) return
 
-        // Try direct import first.
         val firstAttempt = analysisGame.importFen(fen)
         if (firstAttempt.isSuccess) {
             analysisGame.isFlipped = blackAtBottom
@@ -276,534 +261,13 @@ class FloatingWindowService : Service() {
         view.setViewTreeViewModelStoreOwner(owner)
         view.setViewTreeSavedStateRegistryOwner(owner)
 
-        val closeButton = view.findViewById<ImageView>(R.id.close_window)
-        val hideButton = view.findViewById<ImageView>(R.id.hide_window)
-        val flipButton = view.findViewById<ImageView>(R.id.btn_flip)
-        val arrowButton = view.findViewById<ImageView>(R.id.btn_arrow)
-        val editButton = view.findViewById<ImageView>(R.id.btn_edit)
-        val fenPgnButton = view.findViewById<ImageView>(R.id.btn_fen_pgn)
-        val scanScreenButton = view.findViewById<ImageView>(R.id.btn_scan_screen)
-        val analyzeGameButton = view.findViewById<ImageView>(R.id.btn_analyze_game)
-        val resetButton = view.findViewById<ImageView>(R.id.btn_reset)
-        val settingsButton = view.findViewById<ImageView>(R.id.btn_settings)
-
-        val navButtonsGroup = view.findViewById<View>(R.id.nav_buttons)
-        val navFirstButton = view.findViewById<ImageView>(R.id.btn_nav_first)
-        val navPrevButton = view.findViewById<ImageView>(R.id.btn_nav_prev)
-        val navNextButton = view.findViewById<ImageView>(R.id.btn_nav_next)
-        val navLastButton = view.findViewById<ImageView>(R.id.btn_nav_last)
-        val engineButton = view.findViewById<ImageView>(R.id.btn_engine)
-        val playSfButton = view.findViewById<ImageView>(R.id.btn_play_sf)
-
-        val playButtonsGroup = view.findViewById<View>(R.id.play_buttons)
-        val hintButton = view.findViewById<ImageView>(R.id.btn_hint)
-        val takebackButton = view.findViewById<ImageView>(R.id.btn_takeback)
-        val statsButton = view.findViewById<ImageView>(R.id.btn_stats)
-        val resignButton = view.findViewById<ImageView>(R.id.btn_resign)
-        val exitPlayButton = view.findViewById<ImageView>(R.id.btn_exit_play)
-
-        val turnIndicator = view.findViewById<View>(R.id.turn_indicator)
-        val statusBadge = view.findViewById<TextView>(R.id.status_badge)
-
-        val fullscreenButton = view.findViewById<ImageView>(R.id.btn_fullscreen)
-        val resizeHandler = view.findViewById<ImageView>(R.id.resizeHandler)
-        val focusButton = view.findViewById<ImageView>(R.id.btn_focus)
-        val footer = view.findViewById<View>(R.id.footer)
-        val moveHandler = view.findViewById<RelativeLayout>(R.id.floating_view_header)
-        val gameView = view.findViewById<ComposeView>(R.id.game_view)
-
-        val headerButtons = listOf(
-            hideButton, flipButton, arrowButton, editButton,
-            fenPgnButton, scanScreenButton, analyzeGameButton, resetButton, settingsButton, closeButton
-        )
-        val footerActionButtons = listOf(
-            engineButton, playSfButton, navFirstButton, navLastButton,
-            hintButton, takebackButton, statsButton, resignButton, exitPlayButton
-        )
-        val footerBigNavButtons = listOf(navPrevButton, navNextButton)
-
-        val resignTint = ColorStateList.valueOf(Color.parseColor("#FF6B6B"))
-
-        gameView.apply {
+        val views = FloatingWindowViews(view)
+        views.gameView.apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setViewTreeLifecycleOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
-            setContent {
-                val appTheme = boardSettings.appTheme
-                val themedActiveTint = ColorStateList.valueOf(appTheme.accent.toArgb())
-                val themedNormalTint = ColorStateList.valueOf(appTheme.textPrimary.toArgb())
-                ChessAnalysisMiniTheme(appTheme = appTheme) {
-                    val node = analysisGame.currentNode
-                    val version = analysisGame.treeVersion
-                    val panel = analysisGame.activePanel
-                    val flipped = analysisGame.isFlipped
-                    val arrowDrawMode = analysisGame.arrowDrawMode
-                    val gameMode = analysisGame.gameMode
-                    val engineEnabled = boardSettings.engineEnabled
-                    val showEngineLines = boardSettings.showEngineLines
-                    val engineDepth = boardSettings.engineDepth
-                    val engineMultiPv = boardSettings.engineMultiPv
-                    val engineThreads = boardSettings.engineThreads
-                    val engineHashMb = boardSettings.engineHashMb
-                    val engineStrengthMode = boardSettings.engineStrengthMode
-                    val engineElo = boardSettings.engineElo
-                    val engineSkillLevel = boardSettings.engineSkillLevel
-                    val playTcMode = boardSettings.playTimeControlMode
-                    val engineMoveTimeMs = boardSettings.engineMoveTimeMs
-                    val enginePlayDepth = boardSettings.enginePlayDepth
-                    val engineClockIdx = boardSettings.engineClockPresetIndex
-                    val showTurn = boardSettings.showTurnIndicator
-                    val showMoveList = boardSettings.showMoveList
-                    val fullScreenWindow = boardSettings.fullScreenWindow
-                    val windowOpacity = boardSettings.windowOpacity
-                    val bubbleOpacity = boardSettings.bubbleOpacity
-                    val isScanningGame = analysisGame.isScanningGame
-                    val currentGameStatus = analysisGame.gameStatus()
-                    val focusActive = fullScreenWindow && isFocusMode
-                    val editorSide = analysisGame.editorPosition.sideToMove
-
-                    LaunchedEffect(windowOpacity, fullScreenWindow) {
-                        if (!isOpenAnimating) {
-                            view.alpha = if (fullScreenWindow) 1f else windowOpacity
-                        }
-                    }
-
-                    LaunchedEffect(bubbleOpacity, appTheme) {
-                        floatingBubble.updateAppearance()
-                    }
-
-                    LaunchedEffect(gameMode, currentGameStatus.isGameOver, engineEnabled, isScanningGame) {
-                        syncEngineNotification()
-                    }
-
-                    LaunchedEffect(fullScreenWindow, panel) {
-                        if (!fullScreenWindow || panel != OverlayPanel.NONE) {
-                            isFocusMode = false
-                        }
-                    }
-
-                    LaunchedEffect(fullScreenWindow, focusActive) {
-                        if (focusActive) {
-                            moveHandler.visibility = View.GONE
-                            footer.visibility = View.GONE
-                        } else if (fullScreenWindow) {
-                            moveHandler.visibility = View.VISIBLE
-                            footer.visibility = View.VISIBLE
-                            moveHandler.layoutParams = moveHandler.layoutParams.apply {
-                                height = dpToPx(48)
-                            }
-                            footer.layoutParams = footer.layoutParams.apply {
-                                height = dpToPx(56)
-                            }
-                            val hBtnSize = dpToPx(40)
-                            val hPad = dpToPx(7)
-                            hideButton.layoutParams = hideButton.layoutParams.apply {
-                                width = dpToPx(38)
-                                height = hBtnSize
-                            }
-                            closeButton.layoutParams = closeButton.layoutParams.apply {
-                                width = dpToPx(38)
-                                height = hBtnSize
-                            }
-                            headerButtons.forEach { btn ->
-                                btn.layoutParams = btn.layoutParams.apply { height = hBtnSize }
-                                btn.setPadding(hPad, hPad, hPad, hPad)
-                                btn.scaleType = ImageView.ScaleType.FIT_CENTER
-                            }
-                            val fBtnSize = dpToPx(46)
-                            val fPad = dpToPx(8)
-                            footerActionButtons.forEach { btn ->
-                                btn.layoutParams = btn.layoutParams.apply { height = fBtnSize }
-                                btn.setPadding(fPad, fPad, fPad, fPad)
-                                btn.scaleType = ImageView.ScaleType.FIT_CENTER
-                            }
-                            val bigPad = dpToPx(3)
-                            footerBigNavButtons.forEach { btn ->
-                                btn.layoutParams = btn.layoutParams.apply { height = dpToPx(48) }
-                                btn.setPadding(bigPad, bigPad, bigPad, bigPad)
-                                btn.scaleType = ImageView.ScaleType.FIT_CENTER
-                            }
-                            fullscreenButton.layoutParams = fullscreenButton.layoutParams.apply {
-                                width = dpToPx(40)
-                                height = dpToPx(44)
-                            }
-                            fullscreenButton.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8))
-                            fullscreenButton.scaleType = ImageView.ScaleType.FIT_CENTER
-                            fullscreenButton.setImageResource(R.drawable.ic_fullscreen_exit)
-                            fullscreenButton.contentDescription = getString(R.string.cd_exit_fullscreen)
-                            resizeHandler.visibility = View.GONE
-                            focusButton.visibility = View.VISIBLE
-                        } else {
-                            moveHandler.visibility = View.VISIBLE
-                            footer.visibility = View.VISIBLE
-                            moveHandler.layoutParams = moveHandler.layoutParams.apply {
-                                height = dpToPx(34)
-                            }
-                            footer.layoutParams = footer.layoutParams.apply {
-                                height = dpToPx(32)
-                            }
-                            val hBtnSize = dpToPx(30)
-                            val hPadX = dpToPx(2)
-                            val hPadY = dpToPx(5)
-                            hideButton.layoutParams = hideButton.layoutParams.apply {
-                                width = dpToPx(22)
-                                height = hBtnSize
-                            }
-                            closeButton.layoutParams = closeButton.layoutParams.apply {
-                                width = dpToPx(22)
-                                height = hBtnSize
-                            }
-                            headerButtons.forEach { btn ->
-                                btn.layoutParams = btn.layoutParams.apply { height = hBtnSize }
-                                btn.setPadding(hPadX, hPadY, hPadX, hPadY)
-                                btn.scaleType = ImageView.ScaleType.CENTER_INSIDE
-                            }
-                            val fBtnSize = dpToPx(30)
-                            val fPadX = dpToPx(2)
-                            val fPadY = dpToPx(4)
-                            footerActionButtons.forEach { btn ->
-                                btn.layoutParams = btn.layoutParams.apply { height = fBtnSize }
-                                btn.setPadding(fPadX, fPadY, fPadX, fPadY)
-                                btn.scaleType = ImageView.ScaleType.CENTER_INSIDE
-                            }
-                            footerBigNavButtons.forEach { btn ->
-                                btn.layoutParams = btn.layoutParams.apply { height = dpToPx(32) }
-                                btn.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2))
-                                btn.scaleType = ImageView.ScaleType.FIT_CENTER
-                            }
-                            fullscreenButton.layoutParams = fullscreenButton.layoutParams.apply {
-                                width = dpToPx(20)
-                                height = dpToPx(30)
-                            }
-                            fullscreenButton.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2))
-                            fullscreenButton.scaleType = ImageView.ScaleType.CENTER_INSIDE
-                            fullscreenButton.setImageResource(R.drawable.ic_fullscreen)
-                            fullscreenButton.contentDescription = getString(R.string.cd_enter_fullscreen)
-                            resizeHandler.layoutParams = resizeHandler.layoutParams.apply {
-                                width = dpToPx(22)
-                                height = dpToPx(30)
-                            }
-                            resizeHandler.setPadding(dpToPx(2), dpToPx(2), dpToPx(2), dpToPx(2))
-                            resizeHandler.visibility = View.VISIBLE
-                            focusButton.visibility = View.GONE
-                        }
-                        view.requestLayout()
-                    }
-
-                    LaunchedEffect(
-                        node,
-                        version,
-                        flipped,
-                        gameMode,
-                        analysisGame.resignedBy
-                    ) {
-                        delay(150L)
-                        sessionStore.saveWindowSession(analysisGame)
-                    }
-
-                    LaunchedEffect(
-                        node,
-                        version,
-                        panel,
-                        gameMode,
-                        engineEnabled,
-                        engineDepth,
-                        engineMultiPv,
-                        engineThreads,
-                        engineHashMb,
-                        engineStrengthMode,
-                        engineElo,
-                        engineSkillLevel,
-                        playTcMode,
-                        engineMoveTimeMs,
-                        enginePlayDepth,
-                        engineClockIdx
-                    ) {
-                        stockfishController.onStateChanged()
-                    }
-
-                    LaunchedEffect(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel) {
-                        val lp = params ?: return@LaunchedEffect
-                        val root = floatingView ?: return@LaunchedEffect
-                        if (!isFloatingViewAttached) return@LaunchedEffect
-                        if (fullScreenWindow) {
-                            applyFullScreenBounds(lp)
-                            updateViewLayoutSafe(root, lp)
-                            return@LaunchedEffect
-                        }
-                        val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
-                        when (panel) {
-                            OverlayPanel.EDITOR -> {
-                                val minEditorH = lp.width + chromeH + dpToPx(132)
-                                if (lp.height < minEditorH) {
-                                    lp.height = minEditorH
-                                    clampLayoutParams(lp)
-                                    updateViewLayoutSafe(root, lp)
-                                }
-                            }
-                            OverlayPanel.NONE -> {
-                                val savedW = if (boardSettings.savedBoardSidePx > 0) {
-                                    boardSettings.savedBoardSidePx
-                                } else {
-                                    (resources.displayMetrics.widthPixels * 0.84f).toInt()
-                                }
-                                lp.width = savedW
-                                if (boardSettings.savedWindowX >= 0) lp.x = boardSettings.savedWindowX
-                                if (boardSettings.savedWindowY >= 0) lp.y = boardSettings.savedWindowY
-                                val listH = if (showMoveList) dpToPx(FLOATING_MOVE_LIST_DP) else 0
-                                val engineH = if (
-                                    gameMode == GameMode.PLAY_VS_ENGINE ||
-                                    (engineEnabled && showEngineLines)
-                                ) dpToPx(FLOATING_ENGINE_BAR_DP) else 0
-                                lp.height = lp.width + chromeH + listH + engineH
-                                clampLayoutParams(lp)
-                                updateViewLayoutSafe(root, lp)
-                            }
-                            OverlayPanel.IMPORT_EXPORT,
-                            OverlayPanel.SETTINGS,
-                            OverlayPanel.PLAY_SETUP,
-                            OverlayPanel.RESOURCE_STATS -> {
-                                // Restore mini window bounds if user just toggled fullScreenWindow OFF while in Settings.
-                                val screenW = resources.displayMetrics.widthPixels
-                                if (lp.width >= screenW) {
-                                    val savedW = if (boardSettings.savedBoardSidePx > 0) {
-                                        boardSettings.savedBoardSidePx
-                                    } else {
-                                        (screenW * 0.84f).toInt()
-                                    }
-                                    lp.width = savedW
-                                    if (boardSettings.savedWindowX >= 0) lp.x = boardSettings.savedWindowX
-                                    if (boardSettings.savedWindowY >= 0) lp.y = boardSettings.savedWindowY
-                                    val listH = if (showMoveList) dpToPx(FLOATING_MOVE_LIST_DP) else 0
-                                    val engineH = if (
-                                        gameMode == GameMode.PLAY_VS_ENGINE ||
-                                        (engineEnabled && showEngineLines)
-                                    ) dpToPx(FLOATING_ENGINE_BAR_DP) else 0
-                                    lp.height = lp.width + chromeH + listH + engineH
-                                    clampLayoutParams(lp)
-                                    updateViewLayoutSafe(root, lp)
-                                }
-                            }
-                        }
-                    }
-
-                    LaunchedEffect(appTheme) {
-                        view.background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dpToPx(10).toFloat()
-                            setColor(appTheme.bg.toArgb())
-                            setStroke(dpToPx(1).coerceAtLeast(1), appTheme.accent.toArgb())
-                        }
-                        listOf(
-                            hideButton, closeButton, resetButton,
-                            scanScreenButton, analyzeGameButton, navFirstButton, navPrevButton,
-                            navNextButton, navLastButton, takebackButton,
-                            focusButton, resizeHandler
-                        ).forEach { btn ->
-                            ImageViewCompat.setImageTintList(btn, themedNormalTint)
-                        }
-                        val numberedTint = ColorStateList.valueOf(
-                            if (appTheme.isDark) Color.parseColor("#FFB74D") else Color.parseColor("#D97706")
-                        )
-                        ImageViewCompat.setImageTintList(
-                            arrowButton,
-                            when (analysisGame.arrowDrawMode) {
-                                ArrowDrawMode.OFF -> themedNormalTint
-                                ArrowDrawMode.NORMAL -> themedActiveTint
-                                ArrowDrawMode.NUMBERED -> numberedTint
-                            }
-                        )
-                        ImageViewCompat.setImageTintList(
-                            engineButton,
-                            if (boardSettings.engineEnabled) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            playSfButton,
-                            if (analysisGame.activePanel == OverlayPanel.PLAY_SETUP) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            editButton,
-                            if (analysisGame.activePanel == OverlayPanel.EDITOR) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            fenPgnButton,
-                            if (analysisGame.activePanel == OverlayPanel.IMPORT_EXPORT) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            settingsButton,
-                            if (analysisGame.activePanel == OverlayPanel.SETTINGS) themedActiveTint else themedNormalTint
-                        )
-                    }
-
-                    LaunchedEffect(
-                        node,
-                        version,
-                        panel,
-                        flipped,
-                        arrowDrawMode,
-                        gameMode,
-                        engineEnabled,
-                        showTurn,
-                        editorSide,
-                        appTheme
-                    ) {
-                        // Preserve the two-tone black & white colors on ic_flip; rotate to show orientation.
-                        flipButton.rotation = if (flipped) 180f else 0f
-                        val numberedTint = ColorStateList.valueOf(
-                            if (appTheme.isDark) Color.parseColor("#FFB74D") else Color.parseColor("#D97706")
-                        )
-                        arrowButton.setImageResource(
-                            if (arrowDrawMode == ArrowDrawMode.NUMBERED) R.drawable.ic_arrow_numbered
-                            else R.drawable.ic_arrow
-                        )
-                        arrowButton.contentDescription = getString(
-                            when (arrowDrawMode) {
-                                ArrowDrawMode.OFF -> R.string.cd_draw_arrows
-                                ArrowDrawMode.NORMAL -> R.string.cd_draw_arrows_numbered
-                                ArrowDrawMode.NUMBERED -> R.string.cd_disable_arrows
-                            }
-                        )
-                        ImageViewCompat.setImageTintList(
-                            arrowButton,
-                            when (arrowDrawMode) {
-                                ArrowDrawMode.OFF -> themedNormalTint
-                                ArrowDrawMode.NORMAL -> themedActiveTint
-                                ArrowDrawMode.NUMBERED -> numberedTint
-                            }
-                        )
-                        ImageViewCompat.setImageTintList(
-                            engineButton,
-                            if (engineEnabled) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            playSfButton,
-                            if (panel == OverlayPanel.PLAY_SETUP) themedActiveTint else themedNormalTint
-                        )
-                        val editing = panel == OverlayPanel.EDITOR
-                        editButton.setImageResource(if (editing) R.drawable.ic_check else R.drawable.ic_edit)
-                        editButton.contentDescription = getString(
-                            if (editing) R.string.cd_apply_board else R.string.cd_edit_board
-                        )
-                        ImageViewCompat.setImageTintList(
-                            editButton,
-                            if (editing) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            fenPgnButton,
-                            if (panel == OverlayPanel.IMPORT_EXPORT) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            settingsButton,
-                            if (panel == OverlayPanel.SETTINGS) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            statsButton,
-                            if (panel == OverlayPanel.RESOURCE_STATS) themedActiveTint else themedNormalTint
-                        )
-                        ImageViewCompat.setImageTintList(
-                            fullscreenButton,
-                            if (fullScreenWindow) themedActiveTint else themedNormalTint
-                        )
-
-                        val status = if (editing) GameStatus.ONGOING else analysisGame.gameStatus()
-                        val isPlaying = gameMode == GameMode.PLAY_VS_ENGINE
-                        val showPlayControls = isPlaying && !status.isGameOver && !editing
-                        navButtonsGroup.visibility = if (showPlayControls) View.GONE else View.VISIBLE
-                        playButtonsGroup.visibility = if (showPlayControls) View.VISIBLE else View.GONE
-
-                        val canBack = analysisGame.canGoBack && !editing
-                        val canFwd = analysisGame.canGoForward && !editing
-                        navFirstButton.isEnabled = canBack
-                        navPrevButton.isEnabled = canBack
-                        navNextButton.isEnabled = canFwd
-                        navLastButton.isEnabled = canFwd
-                        navFirstButton.alpha = if (canBack) 1f else 0.3f
-                        navPrevButton.alpha = if (canBack) 1f else 0.3f
-                        navNextButton.alpha = if (canFwd) 1f else 0.3f
-                        navLastButton.alpha = if (canFwd) 1f else 0.3f
-
-                        val canHint = showPlayControls && analysisGame.isUserTurn
-                        val canTakeback = showPlayControls && analysisGame.canGoBack
-                        hintButton.isEnabled = canHint
-                        hintButton.alpha = if (canHint) 1f else 0.3f
-                        ImageViewCompat.setImageTintList(hintButton, themedActiveTint)
-                        takebackButton.isEnabled = canTakeback
-                        takebackButton.alpha = if (canTakeback) 1f else 0.3f
-                        ImageViewCompat.setImageTintList(resignButton, resignTint)
-                        ImageViewCompat.setImageTintList(exitPlayButton, themedNormalTint)
-
-                        val side = if (editing) analysisGame.editorPosition.sideToMove else analysisGame.currentPosition.sideToMove
-                        turnIndicator.visibility = if (showTurn) View.VISIBLE else View.GONE
-                        turnIndicator.background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dpToPx(2).toFloat()
-                            setColor(if (side == PieceColor.WHITE) Color.WHITE else Color.BLACK)
-                            setStroke(dpToPx(1), Color.parseColor("#999999"))
-                        }
-
-                        when (status) {
-                            GameStatus.CHECK -> {
-                                statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = getString(R.string.status_check_symbol)
-                                statusBadge.setTextColor(Color.parseColor("#FF7A45"))
-                            }
-                            GameStatus.CHECKMATE_WHITE,
-                            GameStatus.RESIGNED_BLACK -> {
-                                statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = getString(R.string.status_white_win)
-                                statusBadge.setTextColor(Color.parseColor("#FF6B6B"))
-                            }
-                            GameStatus.CHECKMATE_BLACK,
-                            GameStatus.RESIGNED_WHITE -> {
-                                statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = getString(R.string.status_black_win)
-                                statusBadge.setTextColor(Color.parseColor("#FF6B6B"))
-                            }
-                            GameStatus.STALEMATE,
-                            GameStatus.DRAW_FIFTY_MOVE,
-                            GameStatus.DRAW_INSUFFICIENT_MATERIAL,
-                            GameStatus.DRAW_REPETITION -> {
-                                statusBadge.visibility = View.VISIBLE
-                                statusBadge.text = getString(R.string.status_draw_symbol)
-                                statusBadge.setTextColor(appTheme.accent.toArgb())
-                            }
-                            GameStatus.ONGOING -> {
-                                statusBadge.visibility = View.GONE
-                            }
-                        }
-                    }
-
-                    ChessAnalysisView(
-                        game = analysisGame,
-                        settings = boardSettings,
-                        onRequestFocus = { focusable ->
-                            params?.let { lp ->
-                                floatingView?.let { root ->
-                                    updateWindowFocusability(windowManager, root, lp, focusable)
-                                }
-                            }
-                        },
-                        onStartPlay = { sideChoice, fromCurrent ->
-                            resourceMonitor.resetSession(this@FloatingWindowService)
-                            stockfishController.prepareNewPlayGame()
-                            analysisGame.startPlayVsEngine(sideChoice, fromCurrent)
-                        },
-                        onOpenGameAnalyzer = { initialPgn ->
-                            openGameAnalyzer(initialPgn)
-                        },
-                        onImportFenFromImage = {
-                            openPositionOcr()
-                        },
-                        onScanGame = {
-                            stockfishController.scanCurrentGame()
-                        },
-                        resourceMonitor = resourceMonitor,
-                        isFocusMode = focusActive,
-                        onExitFocus = { isFocusMode = false }
-                    )
-                }
-            }
+            setContent { FloatingWindowContent(views) }
         }
 
         val lp = createLayoutParams(
@@ -812,8 +276,7 @@ class FloatingWindowService : Service() {
             savedX = boardSettings.savedWindowX,
             savedY = boardSettings.savedWindowY,
             showMoveList = boardSettings.showMoveList,
-            showEngineBar = analysisGame.gameMode == GameMode.PLAY_VS_ENGINE ||
-                (boardSettings.engineEnabled && boardSettings.showEngineLines),
+            showEngineBar = shouldShowEngineBar(analysisGame.gameMode, boardSettings.engineEnabled, boardSettings.showEngineLines),
             fullScreenWindow = boardSettings.fullScreenWindow
         )
         clampLayoutParams(lp)
@@ -844,71 +307,245 @@ class FloatingWindowService : Service() {
         syncEngineNotification()
 
         if (animateFromOrigin) {
-            val animGen = minimizeGeneration
-            var started = false
-            val startBloom = {
-                if (!started && animGen == minimizeGeneration && view === floatingView && isFloatingViewAttached) {
-                    started = true
-                    val targetAlpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
-                    val (pivotX, pivotY) = if (effectiveOrigin != null) {
-                        computeBubblePivot(lp, effectiveOrigin)
-                    } else {
-                        (lp.width / 2f) to (lp.height / 2f)
-                    }
-                    view.pivotX = pivotX
-                    view.pivotY = pivotY
-                    view.scaleX = WINDOW_COLLAPSE_SCALE
-                    view.scaleY = WINDOW_COLLAPSE_SCALE
-                    view.alpha = 0.15f
-                    view.animate().cancel()
-                    view.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .alpha(targetAlpha)
-                        .setDuration(OPEN_ANIM_DURATION_MS)
-                        .setInterpolator(IOS_OPEN_INTERPOLATOR)
-                        .withEndAction {
-                            if (animGen == minimizeGeneration) {
-                                isOpenAnimating = false
-                                view.scaleX = 1f
-                                view.scaleY = 1f
-                                view.alpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
-                            }
-                        }
-                        .start()
-                }
-            }
-            view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    if (view.width <= 0 || view.height <= 0) return true
-                    if (view.viewTreeObserver.isAlive) {
-                        view.viewTreeObserver.removeOnPreDrawListener(this)
-                    }
-                    view.postOnAnimation { startBloom() }
-                    return true
-                }
-            })
-            // Safety fallback in case pre-draw is delayed or skipped.
-            view.postDelayed({ startBloom() }, 450L)
+            scheduleOpenBloomAnimation(view, lp, effectiveOrigin)
         }
 
+        attachWindowListeners(views)
+        return true
+    }
+
+    @Composable
+    private fun FloatingWindowContent(views: FloatingWindowViews) {
+        val appTheme = boardSettings.appTheme
+        ChessAnalysisMiniTheme(appTheme = appTheme) {
+            val node = analysisGame.currentNode
+            val version = analysisGame.treeVersion
+            val panel = analysisGame.activePanel
+            val flipped = analysisGame.isFlipped
+            val arrowDrawMode = analysisGame.arrowDrawMode
+            val gameMode = analysisGame.gameMode
+            val engineEnabled = boardSettings.engineEnabled
+            val showEngineLines = boardSettings.showEngineLines
+            val showTurn = boardSettings.showTurnIndicator
+            val showMoveList = boardSettings.showMoveList
+            val fullScreenWindow = boardSettings.fullScreenWindow
+            val windowOpacity = boardSettings.windowOpacity
+            val bubbleOpacity = boardSettings.bubbleOpacity
+            val isScanningGame = analysisGame.isScanningGame
+            val currentGameStatus = analysisGame.gameStatus()
+            val focusActive = fullScreenWindow && isFocusMode
+            val editorSide = analysisGame.editorPosition.sideToMove
+
+            LaunchedEffect(windowOpacity, fullScreenWindow) {
+                if (!isOpenAnimating) {
+                    views.root.alpha = if (fullScreenWindow) 1f else windowOpacity
+                }
+            }
+            LaunchedEffect(bubbleOpacity, appTheme) {
+                floatingBubble.updateAppearance()
+            }
+            LaunchedEffect(gameMode, currentGameStatus.isGameOver, engineEnabled, isScanningGame) {
+                syncEngineNotification()
+            }
+            LaunchedEffect(fullScreenWindow, panel) {
+                if (!fullScreenWindow || panel != OverlayPanel.NONE) {
+                    isFocusMode = false
+                }
+            }
+            LaunchedEffect(fullScreenWindow, focusActive) {
+                views.applyChromeModeLayout(this@FloatingWindowService, fullScreenWindow, focusActive)
+            }
+            LaunchedEffect(node, version, flipped, gameMode, analysisGame.resignedBy) {
+                delay(150L)
+                sessionStore.saveWindowSession(analysisGame)
+            }
+            LaunchedEffect(
+                node, version, panel, gameMode, engineEnabled,
+                boardSettings.engineDepth, boardSettings.engineMultiPv,
+                boardSettings.engineThreads, boardSettings.engineHashMb,
+                boardSettings.engineStrengthMode, boardSettings.engineElo,
+                boardSettings.engineSkillLevel, boardSettings.playTimeControlMode,
+                boardSettings.engineMoveTimeMs, boardSettings.enginePlayDepth,
+                boardSettings.engineClockPresetIndex
+            ) {
+                stockfishController.onStateChanged()
+            }
+            LaunchedEffect(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel) {
+                syncWindowBoundsForState(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel)
+            }
+            LaunchedEffect(appTheme) {
+                views.applyWindowTheme(this@FloatingWindowService, appTheme, analysisGame, boardSettings)
+            }
+            LaunchedEffect(
+                node, version, panel, flipped, arrowDrawMode,
+                gameMode, engineEnabled, showTurn, editorSide, appTheme
+            ) {
+                views.syncControlsAndStatus(
+                    context = this@FloatingWindowService,
+                    analysisGame = analysisGame,
+                    appTheme = appTheme,
+                    panel = panel,
+                    flipped = flipped,
+                    arrowDrawMode = arrowDrawMode,
+                    gameMode = gameMode,
+                    engineEnabled = engineEnabled,
+                    showTurn = showTurn,
+                    fullScreenWindow = fullScreenWindow
+                )
+            }
+
+            ChessAnalysisView(
+                game = analysisGame,
+                settings = boardSettings,
+                onRequestFocus = { focusable -> setOverlayFocusable(focusable) },
+                onStartPlay = { sideChoice, fromCurrent ->
+                    resourceMonitor.resetSession(this@FloatingWindowService)
+                    stockfishController.prepareNewPlayGame()
+                    analysisGame.startPlayVsEngine(sideChoice, fromCurrent)
+                },
+                onOpenGameAnalyzer = ::openGameAnalyzer,
+                onImportFenFromImage = ::openPositionOcr,
+                onScanGame = stockfishController::scanCurrentGame,
+                resourceMonitor = resourceMonitor,
+                isFocusMode = focusActive,
+                onExitFocus = { isFocusMode = false }
+            )
+        }
+    }
+
+    private fun syncWindowBoundsForState(
+        fullScreenWindow: Boolean,
+        showMoveList: Boolean,
+        showEngineLines: Boolean,
+        engineEnabled: Boolean,
+        gameMode: GameMode,
+        panel: OverlayPanel
+    ) {
+        val lp = params ?: return
+        val root = floatingView ?: return
+        if (!isFloatingViewAttached) return
+        if (fullScreenWindow) {
+            applyFullScreenBounds(lp)
+            updateViewLayoutSafe(root, lp)
+            return
+        }
+        val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
+        when (panel) {
+            OverlayPanel.EDITOR -> {
+                val minEditorH = lp.width + chromeH + dpToPx(132)
+                if (lp.height < minEditorH) {
+                    lp.height = minEditorH
+                    clampLayoutParams(lp)
+                    updateViewLayoutSafe(root, lp)
+                }
+            }
+            OverlayPanel.NONE -> {
+                restoreMiniWindowBounds(lp, showMoveList, showEngineLines, engineEnabled, gameMode)
+                updateViewLayoutSafe(root, lp)
+            }
+            OverlayPanel.IMPORT_EXPORT,
+            OverlayPanel.SETTINGS,
+            OverlayPanel.PLAY_SETUP,
+            OverlayPanel.RESOURCE_STATS -> {
+                // Restore mini window bounds if user just toggled fullScreenWindow OFF while in Settings.
+                if (lp.width >= resources.displayMetrics.widthPixels) {
+                    restoreMiniWindowBounds(lp, showMoveList, showEngineLines, engineEnabled, gameMode)
+                    updateViewLayoutSafe(root, lp)
+                }
+            }
+        }
+    }
+
+    private fun restoreMiniWindowBounds(
+        lp: WindowManager.LayoutParams,
+        showMoveList: Boolean,
+        showEngineLines: Boolean,
+        engineEnabled: Boolean,
+        gameMode: GameMode
+    ) {
+        val screenW = resources.displayMetrics.widthPixels
+        lp.width = if (boardSettings.savedBoardSidePx > 0) {
+            boardSettings.savedBoardSidePx
+        } else {
+            (screenW * 0.84f).toInt()
+        }
+        if (boardSettings.savedWindowX >= 0) lp.x = boardSettings.savedWindowX
+        if (boardSettings.savedWindowY >= 0) lp.y = boardSettings.savedWindowY
+        val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
+        val listH = if (showMoveList) dpToPx(FLOATING_MOVE_LIST_DP) else 0
+        val engineH = if (shouldShowEngineBar(gameMode, engineEnabled, showEngineLines)) {
+            dpToPx(FLOATING_ENGINE_BAR_DP)
+        } else 0
+        lp.height = lp.width + chromeH + listH + engineH
+        clampLayoutParams(lp)
+    }
+
+    private fun scheduleOpenBloomAnimation(
+        view: View,
+        lp: WindowManager.LayoutParams,
+        effectiveOrigin: Pair<Float, Float>?
+    ) {
+        val animGen = minimizeGeneration
+        var started = false
+        val startBloom = {
+            if (!started && animGen == minimizeGeneration && view === floatingView && isFloatingViewAttached) {
+                started = true
+                val targetAlpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
+                val (pivotX, pivotY) = if (effectiveOrigin != null) {
+                    computeBubblePivot(lp, effectiveOrigin)
+                } else {
+                    (lp.width / 2f) to (lp.height / 2f)
+                }
+                view.pivotX = pivotX
+                view.pivotY = pivotY
+                view.scaleX = WINDOW_COLLAPSE_SCALE
+                view.scaleY = WINDOW_COLLAPSE_SCALE
+                view.alpha = 0.15f
+                view.animate().cancel()
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .alpha(targetAlpha)
+                    .setDuration(OPEN_ANIM_DURATION_MS)
+                    .setInterpolator(IOS_OPEN_INTERPOLATOR)
+                    .withEndAction {
+                        if (animGen == minimizeGeneration) {
+                            isOpenAnimating = false
+                            view.scaleX = 1f
+                            view.scaleY = 1f
+                            view.alpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
+                        }
+                    }
+                    .start()
+            }
+        }
+        view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (view.width <= 0 || view.height <= 0) return true
+                if (view.viewTreeObserver.isAlive) {
+                    view.viewTreeObserver.removeOnPreDrawListener(this)
+                }
+                view.postOnAnimation { startBloom() }
+                return true
+            }
+        })
+        // Safety fallback in case pre-draw is delayed or skipped.
+        view.postDelayed({ startBloom() }, 450L)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachWindowListeners(views: FloatingWindowViews) {
         // Keep overlay non-focusable when tapping outside so the chess book app keeps Back/keyboard focus.
-        view.setOnTouchListener { _, event ->
+        views.root.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+                setOverlayFocusable(false)
             }
             false
         }
 
-        flipButton.setOnClickListener {
-            analysisGame.flipBoard()
-        }
-
-        arrowButton.setOnClickListener {
-            analysisGame.toggleArrowMode()
-        }
-
-        arrowButton.setOnLongClickListener {
+        views.flipButton.setOnClickListener { analysisGame.flipBoard() }
+        views.arrowButton.setOnClickListener { analysisGame.toggleArrowMode() }
+        views.arrowButton.setOnLongClickListener {
             if (analysisGame.arrows.isNotEmpty() || analysisGame.circles.isNotEmpty()) {
                 analysisGame.clearAnnotations()
                 Toast.makeText(this, getString(R.string.toast_arrows_cleared), Toast.LENGTH_SHORT).show()
@@ -917,8 +554,7 @@ class FloatingWindowService : Service() {
             }
             true
         }
-
-        engineButton.setOnClickListener {
+        views.engineButton.setOnClickListener {
             if (analysisGame.gameMode == GameMode.PLAY_VS_ENGINE) {
                 stockfishController.stopCurrentSearch()
                 analysisGame.exitPlayMode()
@@ -927,124 +563,106 @@ class FloatingWindowService : Service() {
                 boardSettings.updateEngineEnabled(!boardSettings.engineEnabled)
             }
         }
-
-        playSfButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
-            analysisGame.clearSelection()
-            analysisGame.activePanel = if (analysisGame.activePanel == OverlayPanel.PLAY_SETUP) {
-                OverlayPanel.NONE
-            } else {
-                OverlayPanel.PLAY_SETUP
-            }
-        }
-
-        hintButton.setOnClickListener {
-            stockfishController.requestHint()
-        }
-
-        takebackButton.setOnClickListener {
+        views.playSfButton.setOnClickListener { toggleOverlayPanel(OverlayPanel.PLAY_SETUP) }
+        views.statsButton.setOnClickListener { toggleOverlayPanel(OverlayPanel.RESOURCE_STATS) }
+        views.settingsButton.setOnClickListener { toggleOverlayPanel(OverlayPanel.SETTINGS) }
+        views.hintButton.setOnClickListener { stockfishController.requestHint() }
+        views.takebackButton.setOnClickListener {
             stockfishController.stopCurrentSearch()
             analysisGame.takebackInPlayMode()
         }
-
-        statsButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
-            analysisGame.clearSelection()
-            analysisGame.activePanel = if (analysisGame.activePanel == OverlayPanel.RESOURCE_STATS) {
-                OverlayPanel.NONE
-            } else {
-                OverlayPanel.RESOURCE_STATS
-            }
-        }
-
-        fullscreenButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
-            boardSettings.updateFullScreenWindow(!boardSettings.fullScreenWindow)
-        }
-
-        resignButton.setOnClickListener {
+        views.resignButton.setOnClickListener {
             stockfishController.stopCurrentSearch()
             analysisGame.resignPlayGame()
         }
-
-        exitPlayButton.setOnClickListener {
+        views.exitPlayButton.setOnClickListener {
             stockfishController.stopCurrentSearch()
             analysisGame.exitPlayMode()
         }
-
-        editButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+        views.fullscreenButton.setOnClickListener {
+            setOverlayFocusable(false)
+            boardSettings.updateFullScreenWindow(!boardSettings.fullScreenWindow)
+        }
+        views.editButton.setOnClickListener {
+            setOverlayFocusable(false)
             if (analysisGame.activePanel == OverlayPanel.EDITOR) {
                 analysisGame.applyEditorPosition()
             } else {
                 analysisGame.openEditor()
             }
         }
-
-        fenPgnButton.setOnClickListener {
+        views.fenPgnButton.setOnClickListener {
             analysisGame.clearSelection()
             if (analysisGame.activePanel == OverlayPanel.IMPORT_EXPORT) {
-                params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+                setOverlayFocusable(false)
                 analysisGame.activePanel = OverlayPanel.NONE
             } else {
                 analysisGame.activePanel = OverlayPanel.IMPORT_EXPORT
             }
         }
-
-        analyzeGameButton.setOnClickListener {
-            openGameAnalyzer(null)
-        }
-
-        scanScreenButton.setOnClickListener {
-            openScreenScanner()
-        }
-
-        focusButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+        views.analyzeGameButton.setOnClickListener { openGameAnalyzer(null) }
+        views.scanScreenButton.setOnClickListener { openScreenScanner() }
+        views.focusButton.setOnClickListener {
+            setOverlayFocusable(false)
             analysisGame.clearSelection()
             analysisGame.activePanel = OverlayPanel.NONE
             isFocusMode = true
         }
-
-        resetButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
+        views.resetButton.setOnClickListener {
+            setOverlayFocusable(false)
             analysisGame.resetGame()
         }
-
-        settingsButton.setOnClickListener {
-            params?.let { updateWindowFocusability(windowManager, view, it, focusable = false) }
-            analysisGame.clearSelection()
-            analysisGame.activePanel = if (analysisGame.activePanel == OverlayPanel.SETTINGS) {
-                OverlayPanel.NONE
-            } else {
-                OverlayPanel.SETTINGS
-            }
-        }
-
-        navFirstButton.setOnClickListener { analysisGame.goToStart() }
-        navPrevButton.setOnClickListener { analysisGame.goBack() }
-        navNextButton.setOnClickListener { analysisGame.goForward() }
-        navLastButton.setOnClickListener { analysisGame.goToEnd() }
-
-        closeButton.setOnClickListener {
+        views.navFirstButton.setOnClickListener { analysisGame.goToStart() }
+        views.navPrevButton.setOnClickListener { analysisGame.goBack() }
+        views.navNextButton.setOnClickListener { analysisGame.goForward() }
+        views.navLastButton.setOnClickListener { analysisGame.goToEnd() }
+        views.closeButton.setOnClickListener {
             closeFloatingWindow()
             stopSelf()
         }
+        views.hideButton.setOnClickListener { hideFloatingWindow() }
 
-        hideButton.setOnClickListener {
-            hideFloatingWindow()
-        }
-
-        setupDragListener(
-            viewHandler = moveHandler,
-            headerButtons = headerButtons,
-            minimizeButton = hideButton
+        attachFloatingDragListeners(
+            context = this,
+            viewHandler = views.moveHandler,
+            headerButtons = views.headerButtons,
+            minimizeButton = views.hideButton,
+            boardSettings = boardSettings,
+            getRootView = { floatingView },
+            getParams = { params },
+            clampLayoutParams = ::clampLayoutParams,
+            onLayoutChanged = { view, lp ->
+                if (isFloatingViewAttached) updateViewLayoutSafe(view, lp)
+            }
         )
-        setupResizeListener(resizeHandle = resizeHandler, rootView = view)
-        return true
+        attachFloatingResizeListener(
+            context = this,
+            resizeHandle = views.resizeHandler,
+            rootView = views.root,
+            boardSettings = boardSettings,
+            isEditing = { analysisGame.activePanel == OverlayPanel.EDITOR },
+            minPanelHeightPx = ::minPanelHeightPx,
+            getParams = { params },
+            clampLayoutParams = ::clampLayoutParams,
+            onLayoutChanged = { view, lp ->
+                if (isFloatingViewAttached) updateViewLayoutSafe(view, lp)
+            }
+        )
     }
 
-    private fun openPositionOcr() {
+    private fun toggleOverlayPanel(target: OverlayPanel) {
+        setOverlayFocusable(false)
+        analysisGame.clearSelection()
+        analysisGame.activePanel = if (analysisGame.activePanel == target) OverlayPanel.NONE else target
+    }
+
+    private fun setOverlayFocusable(focusable: Boolean) {
+        val view = floatingView ?: return
+        val lp = params ?: return
+        updateWindowFocusability(windowManager, view, lp, focusable)
+    }
+
+    private fun prepareForExternalActivity(clearPendingFen: Boolean) {
         minimizeGeneration++
         isMinimizeAnimating = false
         floatingBubble.hide()
@@ -1052,11 +670,17 @@ class FloatingWindowService : Service() {
         engineNotificationController.update(EngineActivityMode.NONE)
         detachAndDestroyFloatingView()
         isWindowHidden = true
-        getSharedPreferences(PositionOcrActivity.HANDOFF_PREFS, MODE_PRIVATE)
-            .edit()
-            .remove(PositionOcrActivity.KEY_PENDING_FEN)
-            .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
-            .commit()
+        if (clearPendingFen) {
+            getSharedPreferences(PositionOcrActivity.HANDOFF_PREFS, MODE_PRIVATE)
+                .edit()
+                .remove(PositionOcrActivity.KEY_PENDING_FEN)
+                .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
+                .commit()
+        }
+    }
+
+    private fun openPositionOcr() {
+        prepareForExternalActivity(clearPendingFen = true)
         startActivity(
             Intent(this, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_ACTION, MainActivity.ACTION_OPEN_OCR)
@@ -1066,18 +690,7 @@ class FloatingWindowService : Service() {
     }
 
     private fun openScreenScanner() {
-        minimizeGeneration++
-        isMinimizeAnimating = false
-        floatingBubble.hide()
-        stockfishController.pause()
-        engineNotificationController.update(EngineActivityMode.NONE)
-        detachAndDestroyFloatingView()
-        isWindowHidden = true
-        getSharedPreferences(PositionOcrActivity.HANDOFF_PREFS, MODE_PRIVATE)
-            .edit()
-            .remove(PositionOcrActivity.KEY_PENDING_FEN)
-            .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
-            .commit()
+        prepareForExternalActivity(clearPendingFen = true)
         startActivity(
             Intent(this, ScreenCapturePermissionActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1086,13 +699,7 @@ class FloatingWindowService : Service() {
     }
 
     private fun openGameAnalyzer(initialPgn: String?) {
-        minimizeGeneration++
-        isMinimizeAnimating = false
-        floatingBubble.hide()
-        stockfishController.pause()
-        engineNotificationController.update(EngineActivityMode.NONE)
-        detachAndDestroyFloatingView()
-        isWindowHidden = true
+        prepareForExternalActivity(clearPendingFen = false)
         startActivity(
             Intent(this, GameAnalyzerActivity::class.java).apply {
                 if (!initialPgn.isNullOrBlank()) {
@@ -1113,11 +720,9 @@ class FloatingWindowService : Service() {
         isWindowHidden = true
         // Keep the single Play vs Stockfish notification alive until the game finishes;
         // pause analysis CPU notification while minimized.
-        if (isPlayingActive) {
-            engineNotificationController.update(EngineActivityMode.PLAYING)
-        } else {
-            engineNotificationController.update(EngineActivityMode.NONE)
-        }
+        engineNotificationController.update(
+            if (isPlayingActive) EngineActivityMode.PLAYING else EngineActivityMode.NONE
+        )
 
         if (view == null || lp == null || !isFloatingViewAttached) {
             detachAndDestroyFloatingView()
@@ -1128,8 +733,7 @@ class FloatingWindowService : Service() {
         val currentGen = ++minimizeGeneration
         isMinimizeAnimating = true
         updateWindowFocusability(windowManager, view, lp, focusable = false)
-        val bubbleCenter = floatingBubble.getCenterPosition()
-        val (pivotX, pivotY) = computeBubblePivot(lp, bubbleCenter)
+        val (pivotX, pivotY) = computeBubblePivot(lp, floatingBubble.getCenterPosition())
         view.pivotX = pivotX
         view.pivotY = pivotY
 
@@ -1162,12 +766,8 @@ class FloatingWindowService : Service() {
         minimizeGeneration++
         isMinimizeAnimating = false
         isOpenAnimating = false
-        if (::floatingBubble.isInitialized) {
-            floatingBubble.hide()
-        }
-        if (::engineNotificationController.isInitialized) {
-            engineNotificationController.stop()
-        }
+        if (::floatingBubble.isInitialized) floatingBubble.hide()
+        if (::engineNotificationController.isInitialized) engineNotificationController.stop()
         stockfishController.shutdown()
         detachAndDestroyFloatingView()
         isWindowHidden = false
@@ -1211,9 +811,7 @@ class FloatingWindowService : Service() {
         sessionStore.saveWindowSession(analysisGame, commit = true)
         val view = floatingView
         val lp = params
-        if (view != null) {
-            view.animate().cancel()
-        }
+        view?.animate()?.cancel()
         if (view != null && lp != null) {
             updateWindowFocusability(windowManager, view, lp, focusable = false)
             if (!boardSettings.fullScreenWindow) {
@@ -1231,8 +829,8 @@ class FloatingWindowService : Service() {
         isFloatingViewAttached = false
     }
 
-    private fun addViewSafe(view: View, lp: WindowManager.LayoutParams): Boolean {
-        return try {
+    private fun addViewSafe(view: View, lp: WindowManager.LayoutParams): Boolean =
+        try {
             windowManager.addView(view, lp)
             isFloatingViewAttached = true
             true
@@ -1242,15 +840,10 @@ class FloatingWindowService : Service() {
             Toast.makeText(this, getString(R.string.toast_open_window_failed), Toast.LENGTH_SHORT).show()
             false
         }
-    }
 
     private fun removeViewSafe(view: View, immediate: Boolean) {
         try {
-            if (immediate) {
-                windowManager.removeViewImmediate(view)
-            } else {
-                windowManager.removeView(view)
-            }
+            if (immediate) windowManager.removeViewImmediate(view) else windowManager.removeView(view)
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Floating view was not attached when removing", e)
         } finally {
@@ -1270,10 +863,13 @@ class FloatingWindowService : Service() {
     private fun minPanelHeightPx(): Int = when {
         analysisGame.activePanel == OverlayPanel.EDITOR -> dpToPx(132)
         else -> (if (boardSettings.showMoveList) dpToPx(FLOATING_MOVE_LIST_DP) else 0) +
-            (if (analysisGame.gameMode == GameMode.PLAY_VS_ENGINE ||
-                (boardSettings.engineEnabled && boardSettings.showEngineLines)
-            ) dpToPx(FLOATING_ENGINE_BAR_DP) else 0)
+            (if (shouldShowEngineBar(analysisGame.gameMode, boardSettings.engineEnabled, boardSettings.showEngineLines)) {
+                dpToPx(FLOATING_ENGINE_BAR_DP)
+            } else 0)
     }
+
+    private fun shouldShowEngineBar(gameMode: GameMode, engineEnabled: Boolean, showEngineLines: Boolean): Boolean =
+        gameMode == GameMode.PLAY_VS_ENGINE || (engineEnabled && showEngineLines)
 
     private fun applyFullScreenBounds(lp: WindowManager.LayoutParams) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1303,10 +899,7 @@ class FloatingWindowService : Service() {
         val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
         val isEditing = analysisGame.activePanel == OverlayPanel.EDITOR
         val minPanelH = minPanelHeightPx()
-        val maxBoardSide = minOf(
-            screenWidth,
-            (screenHeight - chromeH - minPanelH).coerceAtLeast(1)
-        )
+        val maxBoardSide = minOf(screenWidth, (screenHeight - chromeH - minPanelH).coerceAtLeast(1))
         val minBoardSide = dpToPx(MIN_FLOATING_BOARD_SIDE_DP).coerceAtMost(maxBoardSide)
 
         // Width always equals the square board side (zero side black space).
@@ -1318,232 +911,8 @@ class FloatingWindowService : Service() {
             lp.height.coerceIn(minH, screenHeight)
         }
 
-        val maxX = (screenWidth - lp.width).coerceAtLeast(0)
-        val maxY = (screenHeight - lp.height).coerceAtLeast(0)
-        lp.x = lp.x.coerceIn(0, maxX)
-        lp.y = lp.y.coerceIn(0, maxY)
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupResizeListener(
-        resizeHandle: View,
-        rootView: View
-    ) {
-        resizeHandle.setOnTouchListener(object : View.OnTouchListener {
-            private var initialWidth = 0
-            private var initialHeight = 0
-            private var initialX = 0f
-            private var initialY = 0f
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                val lp = params ?: return false
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        if (boardSettings.fullScreenWindow) {
-                            boardSettings.updateFullScreenWindow(false)
-                        }
-                        initialWidth = lp.width
-                        initialHeight = lp.height
-                        initialX = event.rawX
-                        initialY = event.rawY
-                        return true
-                    }
-
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - initialX).toInt()
-                        val dy = (event.rawY - initialY).toInt()
-                        val prevW = lp.width
-                        val prevH = lp.height
-                        val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
-                        val minPanelH = minPanelHeightPx()
-                        val screenWidth = resources.displayMetrics.widthPixels
-                        val screenHeight = resources.displayMetrics.heightPixels
-                        val maxSide = minOf(
-                            screenWidth,
-                            (screenHeight - chromeH - minPanelH).coerceAtLeast(1)
-                        )
-                        val minSide = dpToPx(MIN_FLOATING_BOARD_SIDE_DP).coerceAtMost(maxSide)
-
-                        val isEditing = analysisGame.activePanel == OverlayPanel.EDITOR
-                        if (!isEditing) {
-                            val extraH = chromeH + minPanelH
-                            val desiredSide = if (abs(dx) >= abs(dy)) {
-                                initialWidth + dx
-                            } else {
-                                (initialHeight - extraH) + dy
-                            }
-                            lp.width = desiredSide.coerceIn(minSide, maxSide)
-                            lp.height = lp.width + extraH
-                        } else {
-                            lp.width = (initialWidth + dx).coerceIn(minSide, maxSide)
-                            lp.height = (initialHeight + dy).coerceIn(
-                                (lp.width + chromeH + minPanelH).coerceAtMost(screenHeight),
-                                screenHeight
-                            )
-                        }
-
-                        clampLayoutParams(lp)
-                        if (isFloatingViewAttached && (lp.width != prevW || lp.height != prevH)) {
-                            updateViewLayoutSafe(rootView, lp)
-                        }
-                        return true
-                    }
-
-                    MotionEvent.ACTION_UP,
-                    MotionEvent.ACTION_CANCEL -> {
-                        boardSettings.saveWindowSize(lp.width)
-                        boardSettings.saveWindowPosition(lp.x, lp.y)
-                        return true
-                    }
-                }
-                return false
-            }
-        })
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun setupDragListener(
-        viewHandler: View,
-        headerButtons: List<View>,
-        minimizeButton: View
-    ) {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-
-        // Header background: drag immediately on move
-        viewHandler.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                val view = floatingView ?: return false
-                val lp = params ?: return false
-                if (boardSettings.fullScreenWindow) return false
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = lp.x
-                        initialY = lp.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        return true
-                    }
-
-                    MotionEvent.ACTION_MOVE -> {
-                        lp.x = initialX + (event.rawX - initialTouchX).toInt()
-                        lp.y = initialY + (event.rawY - initialTouchY).toInt()
-                        clampLayoutParams(lp)
-                        if (isFloatingViewAttached) {
-                            updateViewLayoutSafe(view, lp)
-                        }
-                        return true
-                    }
-
-                    MotionEvent.ACTION_UP,
-                    MotionEvent.ACTION_CANCEL -> {
-                        boardSettings.saveWindowPosition(lp.x, lp.y)
-                        return true
-                    }
-                }
-                return false
-            }
-        })
-
-        // All top bar buttons: quick tap triggers normal click; dragging past touchSlop moves window.
-        // The minimize button also enters drag-and-move mode on long-press.
-        for (btn in headerButtons) {
-            val isMinimize = btn === minimizeButton
-            var initialX = 0
-            var initialY = 0
-            var initialTouchX = 0f
-            var initialTouchY = 0f
-            var isDragging = false
-            var longPressDragActive = false
-
-            if (isMinimize) {
-                btn.setOnLongClickListener { v ->
-                    val lp = params ?: return@setOnLongClickListener false
-                    if (boardSettings.fullScreenWindow) return@setOnLongClickListener false
-                    longPressDragActive = true
-                    isDragging = true
-                    initialX = lp.x
-                    initialY = lp.y
-                    v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    v.alpha = 0.55f
-                    true
-                }
-            }
-
-            btn.setOnTouchListener { v, event ->
-                val view = floatingView ?: return@setOnTouchListener false
-                val lp = params ?: return@setOnTouchListener false
-                if (boardSettings.fullScreenWindow) {
-                    isDragging = false
-                    longPressDragActive = false
-                    return@setOnTouchListener false
-                }
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = lp.x
-                        initialY = lp.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        isDragging = false
-                        longPressDragActive = false
-                        // Let the button handle normal tap / ripple / long-press until drag begins.
-                        false
-                    }
-
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = event.rawX - initialTouchX
-                        val dy = event.rawY - initialTouchY
-                        if (!isDragging && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) >= touchSlop) {
-                            isDragging = true
-                            initialX = lp.x
-                            initialY = lp.y
-                            initialTouchX = event.rawX
-                            initialTouchY = event.rawY
-                            // Cancel button ripple / pending long-press cleanly without firing click.
-                            val cancelEvent = MotionEvent.obtain(event)
-                            cancelEvent.action = MotionEvent.ACTION_CANCEL
-                            v.onTouchEvent(cancelEvent)
-                            cancelEvent.recycle()
-                            v.isPressed = false
-                        }
-                        if (isDragging || longPressDragActive) {
-                            lp.x = initialX + (event.rawX - initialTouchX).toInt()
-                            lp.y = initialY + (event.rawY - initialTouchY).toInt()
-                            clampLayoutParams(lp)
-                            if (isFloatingViewAttached) {
-                                updateViewLayoutSafe(view, lp)
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
-
-                    MotionEvent.ACTION_UP,
-                    MotionEvent.ACTION_CANCEL -> {
-                        val wasDragging = isDragging || longPressDragActive
-                        isDragging = false
-                        longPressDragActive = false
-                        if (isMinimize) {
-                            v.alpha = 1f
-                        }
-                        if (wasDragging) {
-                            boardSettings.saveWindowPosition(lp.x, lp.y)
-                            v.isPressed = false
-                            true
-                        } else {
-                            false
-                        }
-                    }
-
-                    else -> false
-                }
-            }
-        }
+        lp.x = lp.x.coerceIn(0, (screenWidth - lp.width).coerceAtLeast(0))
+        lp.y = lp.y.coerceIn(0, (screenHeight - lp.height).coerceAtLeast(0))
     }
 
     override fun onDestroy() {
