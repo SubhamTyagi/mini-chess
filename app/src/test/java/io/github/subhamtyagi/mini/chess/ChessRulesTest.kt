@@ -3,6 +3,7 @@ package io.github.subhamtyagi.mini.chess
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.ArrowColor
 import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
+import io.github.subhamtyagi.mini.chess.chess.ArrowDrawMode
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
 import io.github.subhamtyagi.mini.chess.chess.MoveTreePaths
@@ -312,13 +313,117 @@ class ChessRulesTest {
         assertTrue(game.toggleArrow(g8, f6, ArrowColor.RED))
         assertEquals(3, game.arrows.size)
 
-        // Invalid moves are rejected
+        // Invalid geometry / empty origin are rejected
         assertFalse("Pawn cannot push 3 squares", game.toggleArrow(e2, e5, ArrowColor.GREEN))
-        assertFalse("Rook cannot jump over pawn", game.toggleArrow(a1, a4, ArrowColor.GREEN))
         assertFalse("Empty square cannot draw move arrow", game.toggleArrow(d4, d5, ArrowColor.BLUE))
-        assertFalse("Cannot capture own piece", game.toggleArrow(a1, Square.fromAlgebraic("a2")!!, ArrowColor.GREEN))
         assertFalse("Knight cannot move like bishop", game.toggleArrow(g8, Square.fromAlgebraic("e6")!!, ArrowColor.RED))
         assertEquals(3, game.arrows.size)
+
+        // X-ray arrow through a friendly/blocking piece is allowed
+        assertTrue("Rook can draw x-ray arrow through pawn", game.toggleArrow(a1, a4, ArrowColor.GREEN))
+        assertEquals(4, game.arrows.size)
+
+        // Defending / recapture arrow onto a friendly piece is allowed
+        val a2 = Square.fromAlgebraic("a2")!!
+        assertTrue("Rook can defend friendly pawn", game.toggleArrow(a1, a2, ArrowColor.GREEN))
+        assertEquals(5, game.arrows.size)
+
+        // Pawn diagonal defense/attack arrow onto an empty square is allowed
+        val d3 = Square.fromAlgebraic("d3")!!
+        assertTrue("Pawn can show diagonal control", game.toggleArrow(e2, d3, ArrowColor.GREEN))
+        assertEquals(6, game.arrows.size)
+    }
+
+    @Test
+    fun arrowAllowsXRayTacticalSequenceThroughBlockers() {
+        // Bp f6, Br g6, Bq e8, Wq h5, Wb g5 (Bk c8, Wk e1)
+        val game = AnalysisGame()
+        assertTrue(game.importFen("2k1q3/8/5pr1/6BQ/8/8/8/4K3 w - - 0 1").isSuccess)
+
+        val h5 = Square.fromAlgebraic("h5")!!
+        val e8 = Square.fromAlgebraic("e8")!!
+        val g5 = Square.fromAlgebraic("g5")!!
+        val f6 = Square.fromAlgebraic("f6")!!
+        val g6 = Square.fromAlgebraic("g6")!!
+
+        // Full tactical visualization: Bg5 -> f6, Rg6 -> f6, and x-ray Qh5 -> e8 through g6
+        assertTrue(game.toggleArrow(g5, f6, ArrowColor.GREEN))
+        assertTrue(game.toggleArrow(g6, f6, ArrowColor.RED))
+        assertTrue(game.toggleArrow(h5, e8, ArrowColor.GREEN))
+        assertFalse("Queen cannot move like a knight", game.toggleArrow(h5, f6, ArrowColor.GREEN))
+        assertEquals(3, game.arrows.size)
+    }
+
+    @Test
+    fun arrowModeCyclesAndNumbersAlternatingSidesWithDistinctSameStepColors() {
+        val game = AnalysisGame()
+        assertEquals(ArrowDrawMode.OFF, game.arrowDrawMode)
+
+        // 1st tap -> NORMAL, 2nd tap -> NUMBERED, 3rd tap -> OFF
+        game.toggleArrowMode()
+        assertEquals(ArrowDrawMode.NORMAL, game.arrowDrawMode)
+        game.toggleArrowMode()
+        assertEquals(ArrowDrawMode.NUMBERED, game.arrowDrawMode)
+
+        val e2 = Square.fromAlgebraic("e2")!!
+        val e4 = Square.fromAlgebraic("e4")!!
+        val d2 = Square.fromAlgebraic("d2")!!
+        val d4 = Square.fromAlgebraic("d4")!!
+        val e7 = Square.fromAlgebraic("e7")!!
+        val e5 = Square.fromAlgebraic("e5")!!
+        val c7 = Square.fromAlgebraic("c7")!!
+        val c5 = Square.fromAlgebraic("c5")!!
+        val g8 = Square.fromAlgebraic("g8")!!
+        val f6 = Square.fromAlgebraic("f6")!!
+        val g1 = Square.fromAlgebraic("g1")!!
+        val f3 = Square.fromAlgebraic("f3")!!
+
+        // White first -> #1
+        assertTrue(game.drawUserArrow(e2, e4, ArrowColorMode.AUTO))
+        // Black next -> #2 (color 1)
+        assertTrue(game.drawUserArrow(e7, e5, ArrowColorMode.AUTO))
+        // Another Black -> still #2, different color!
+        assertTrue(game.drawUserArrow(c7, c5, ArrowColorMode.AUTO))
+        // Third Black -> still #2, different color from first two!
+        assertTrue(game.drawUserArrow(g8, f6, ArrowColorMode.AUTO))
+        // White next -> #3 (color 1)
+        assertTrue(game.drawUserArrow(g1, f3, ArrowColorMode.AUTO))
+        // Another White -> still #3, different color!
+        assertTrue(game.drawUserArrow(d2, d4, ArrowColorMode.AUTO))
+
+        assertEquals(listOf(1, 2, 2, 2, 3, 3), game.arrows.map { it.number })
+        // All three #2 Black arrows have distinct colors
+        val blackColors = game.arrows.filter { it.number == 2 }.map { it.color }.toSet()
+        assertEquals(3, blackColors.size)
+        // Both #3 White arrows have distinct colors
+        val white3Colors = game.arrows.filter { it.number == 3 }.map { it.color }.toSet()
+        assertEquals(2, white3Colors.size)
+
+        // Invalid arrow in numbered mode does not consume a step or color
+        assertFalse(game.drawUserArrow(e2, e5, ArrowColorMode.AUTO))
+        assertEquals(6, game.arrows.size)
+
+        // 3rd tap -> OFF
+        game.toggleArrowMode()
+        assertEquals(ArrowDrawMode.OFF, game.arrowDrawMode)
+    }
+
+    @Test
+    fun arrowAllowsRecaptureOntoFriendlyKingScenario() {
+        // White Bishop on g5, Black King on f6, Black Rook on g6
+        val game = AnalysisGame()
+        assertTrue(game.importFen("8/8/5kr1/6B1/8/8/8/4K3 b - - 0 1").isSuccess)
+
+        val g5 = Square.fromAlgebraic("g5")!!
+        val g6 = Square.fromAlgebraic("g6")!!
+        val f6 = Square.fromAlgebraic("f6")!!
+
+        // Both the capture threat (Bg5 -> f6) and conditional recapture (Rg6 -> f6) are allowed in either order
+        assertTrue(game.toggleArrow(g6, f6, ArrowColor.RED))
+        assertTrue(game.toggleArrow(g5, f6, ArrowColor.GREEN))
+        // Rook still cannot move diagonally
+        assertFalse(game.toggleArrow(g6, g5.offset(-1, 0)!!, ArrowColor.RED))
+        assertEquals(2, game.arrows.size)
     }
 
     @Test

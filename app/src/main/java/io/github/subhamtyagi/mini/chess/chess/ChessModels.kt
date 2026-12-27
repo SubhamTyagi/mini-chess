@@ -222,7 +222,16 @@ enum class ArrowColor(val label: String, val argb: Long) {
     RED("Red", 0xCCD64526),
     BLUE("Blue", 0xCC1A5FB4),
     ORANGE("Orange", 0xCCE68F00),
-    TEAL("Teal", 0xCC00B8D4)
+    TEAL("Teal", 0xCC00B8D4),
+    PURPLE("Purple", 0xCC9B51E0),
+    PINK("Pink", 0xCCE91E63),
+    YELLOW("Yellow", 0xCCD4A017)
+}
+
+enum class ArrowDrawMode {
+    OFF,
+    NORMAL,
+    NUMBERED
 }
 
 enum class ArrowColorMode(val label: String) {
@@ -241,7 +250,8 @@ enum class ArrowColorMode(val label: String) {
 data class BoardArrow(
     val from: Square,
     val to: Square,
-    val color: ArrowColor
+    val color: ArrowColor,
+    val number: Int? = null
 )
 
 data class BoardCircle(

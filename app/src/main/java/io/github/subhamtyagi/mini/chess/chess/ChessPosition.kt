@@ -151,25 +151,48 @@ class ChessPosition private constructor(
     }
 
     /**
-     * Checks whether a visualization arrow from [from] to [to] represents a legal move
-     * for the piece on [from] — works for both White and Black pieces regardless of turn.
+     * Checks whether a visualization arrow from [from] to [to] matches a valid movement
+     * geometry for the piece on [from] — works for both White and Black regardless of turn,
+     * friendly pieces on [to], pins, or intervening blockers. This allows visualizing
+     * x-rays, batteries, pins, recaptures, and multi-move tactics (e.g. Qh5 -> e8 through g6).
      */
     fun isValidArrowMove(from: Square, to: Square): Boolean {
         if (from == to) return false
         val piece = board[from.index] ?: return false
-        val asMover = if (piece.color == sideToMove) {
-            this
-        } else {
-            ChessPosition(
-                board = board,
-                sideToMove = piece.color,
-                castlingRights = castlingRights,
-                enPassantSquare = enPassantSquare,
-                halfMoveClock = halfMoveClock,
-                fullMoveNumber = fullMoveNumber
-            )
+        val df = to.file - from.file
+        val dr = to.rank - from.rank
+        val absDf = kotlin.math.abs(df)
+        val absDr = kotlin.math.abs(dr)
+
+        return when (piece.type) {
+            PieceType.PAWN -> {
+                val dir = if (piece.color == PieceColor.WHITE) 1 else -1
+                val startRank = if (piece.color == PieceColor.WHITE) 1 else 6
+                when {
+                    // Forward 1-step push
+                    df == 0 && dr == dir -> true
+                    // Forward 2-step push from starting rank
+                    df == 0 && dr == dir * 2 && from.rank == startRank -> true
+                    // Diagonal 1-step attack / defense / recapture arrow
+                    absDf == 1 && dr == dir -> true
+                    else -> false
+                }
+            }
+            PieceType.KNIGHT -> (absDf == 1 && absDr == 2) || (absDf == 2 && absDr == 1)
+            PieceType.BISHOP -> absDf == absDr
+            PieceType.ROOK -> df == 0 || dr == 0
+            PieceType.QUEEN -> absDf == absDr || df == 0 || dr == 0
+            PieceType.KING -> {
+                if (absDf <= 1 && absDr <= 1) {
+                    true
+                } else if (dr == 0 && absDf == 2) {
+                    (piece.color == PieceColor.WHITE && from == Square.E1) ||
+                        (piece.color == PieceColor.BLACK && from == Square.E8)
+                } else {
+                    false
+                }
+            }
         }
-        return asMover.legalMovesFrom(from).any { it.to == to }
     }
 
     fun applyMove(move: Move): ChessPosition? {

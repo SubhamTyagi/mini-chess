@@ -259,6 +259,17 @@ class BoardSettings(context: Context? = null) {
     )
         private set
 
+    var bubbleOpacity by mutableStateOf(
+        (prefs?.getFloat(KEY_BUBBLE_OPACITY, 0.9f) ?: 0.9f).coerceIn(0.25f, 1f)
+    )
+        private set
+
+    var savedBubbleY by mutableStateOf(prefs?.getInt(KEY_BUBBLE_Y, -1) ?: -1)
+        private set
+
+    var savedBubbleOnLeft by mutableStateOf(prefs?.getBoolean(KEY_BUBBLE_ON_LEFT, false) ?: false)
+        private set
+
     fun updateTheme(theme: BoardTheme) {
         boardTheme = theme
         prefs?.edit()?.putString(KEY_THEME, theme.name)?.apply()
@@ -414,6 +425,21 @@ class BoardSettings(context: Context? = null) {
         prefs?.edit()?.putFloat(KEY_WINDOW_OPACITY, clamped)?.apply()
     }
 
+    fun updateBubbleOpacity(value: Float) {
+        val clamped = value.coerceIn(0.25f, 1f)
+        bubbleOpacity = clamped
+        prefs?.edit()?.putFloat(KEY_BUBBLE_OPACITY, clamped)?.apply()
+    }
+
+    fun saveBubblePosition(y: Int, onLeft: Boolean) {
+        savedBubbleY = y
+        savedBubbleOnLeft = onLeft
+        prefs?.edit()
+            ?.putInt(KEY_BUBBLE_Y, y)
+            ?.putBoolean(KEY_BUBBLE_ON_LEFT, onLeft)
+            ?.apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "mini_chess_settings"
         private const val KEY_THEME = "board_theme"
@@ -445,5 +471,8 @@ class BoardSettings(context: Context? = null) {
         private const val KEY_WINDOW_Y = "window_y"
         private const val KEY_FULL_SCREEN_WINDOW = "full_screen_window"
         private const val KEY_WINDOW_OPACITY = "window_opacity"
+        private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
+        private const val KEY_BUBBLE_Y = "bubble_y"
+        private const val KEY_BUBBLE_ON_LEFT = "bubble_on_left"
     }
 }

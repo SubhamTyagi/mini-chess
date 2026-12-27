@@ -20,6 +20,9 @@ import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.GameSessionStore
 import io.github.subhamtyagi.mini.chess.chess.PgnGameEntry
 import io.github.subhamtyagi.mini.chess.chess.PgnParser
+import io.github.subhamtyagi.mini.chess.chess.engine.EngineActivityMode
+import io.github.subhamtyagi.mini.chess.chess.engine.EngineNotificationController
+import io.github.subhamtyagi.mini.chess.chess.engine.ResourceMonitor
 import io.github.subhamtyagi.mini.chess.chess.engine.StockfishController
 import io.github.subhamtyagi.mini.chess.ui.theme.ChessAnalysisMiniTheme
 import io.github.subhamtyagi.mini.chess.ui.views.GameAnalyzerScreen
@@ -29,6 +32,8 @@ class GameAnalyzerActivity : AppCompatActivity() {
     private lateinit var boardSettings: BoardSettings
     private lateinit var sessionStore: GameSessionStore
     private lateinit var stockfishController: StockfishController
+    private lateinit var engineNotificationController: EngineNotificationController
+    private val resourceMonitor = ResourceMonitor()
     private val analysisGame = AnalysisGame().apply { tempMovesEnabled = true }
 
     private var pgnGames by mutableStateOf<List<PgnGameEntry>>(emptyList())
@@ -59,6 +64,11 @@ class GameAnalyzerActivity : AppCompatActivity() {
         boardSettings = BoardSettings(this)
         sessionStore = GameSessionStore(this)
         stockfishController = StockfishController(analysisGame, boardSettings)
+        engineNotificationController = EngineNotificationController(
+            context = this,
+            resourceMonitor = resourceMonitor,
+            targetActivityClass = GameAnalyzerActivity::class.java
+        )
 
         val initialPgn = intent?.getStringExtra(EXTRA_INITIAL_PGN)
         if (!initialPgn.isNullOrBlank()) {
@@ -84,6 +94,16 @@ class GameAnalyzerActivity : AppCompatActivity() {
                 val engineMultiPv = boardSettings.engineMultiPv
                 val engineThreads = boardSettings.engineThreads
                 val engineHashMb = boardSettings.engineHashMb
+                val isScanning = analysisGame.isScanningGame
+
+                LaunchedEffect(engineEnabled, isScanning) {
+                    val mode = when {
+                        isScanning -> EngineActivityMode.SCANNING
+                        engineEnabled -> EngineActivityMode.ANALYZING
+                        else -> EngineActivityMode.NONE
+                    }
+                    engineNotificationController.update(mode)
+                }
 
                 LaunchedEffect(pgnNode, gameIdx, tempCount, tempIdx, flipped) {
                     if (!hasRestoredOrLoaded || currentGameIndex < 0) return@LaunchedEffect
@@ -143,20 +163,35 @@ class GameAnalyzerActivity : AppCompatActivity() {
         saveAnalyzerPositionNow(commit = false)
         super.onPause()
         stockfishController.pause()
+        if (::engineNotificationController.isInitialized) {
+            engineNotificationController.stop()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         stockfishController.resume()
+        if (::engineNotificationController.isInitialized && ::boardSettings.isInitialized) {
+            val mode = when {
+                analysisGame.isScanningGame -> EngineActivityMode.SCANNING
+                boardSettings.engineEnabled -> EngineActivityMode.ANALYZING
+                else -> EngineActivityMode.NONE
+            }
+            engineNotificationController.update(mode)
+        }
     }
 
     override fun onDestroy() {
         saveAnalyzerPositionNow(commit = true)
+        if (::engineNotificationController.isInitialized) {
+            engineNotificationController.stop()
+        }
         stockfishController.shutdown()
         super.onDestroy()
     }
 
     override fun finish() {
+        FloatingWindowService.show(applicationContext, animateFromOrigin = true)
         super.finish()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.slide_in_left, R.anim.slide_out_right)

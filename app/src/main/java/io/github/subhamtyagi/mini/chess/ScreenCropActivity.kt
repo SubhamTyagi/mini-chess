@@ -2,12 +2,14 @@ package io.github.subhamtyagi.mini.chess
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.projection.MediaProjectionManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -24,8 +26,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,90 +71,64 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * Captures the current screen once via [ScreenCaptureService], lets the user drag/resize
- * a selection box over the chessboard, crops the image, and forwards it to [PositionOcrActivity].
+ * Displays the captured screenshot saved by [ScreenCaptureService], lets the user drag/resize
+ * a selection box over the chessboard, crops the image, opens [PositionOcrActivity], and
+ * restores [MainActivity] when done or cancelled.
  */
 class ScreenCropActivity : AppCompatActivity() {
 
     private lateinit var boardSettings: BoardSettings
     private var capturedBitmap by mutableStateOf<Bitmap?>(null)
-    private var captureFile: File? = null
-    private var isCapturing by mutableStateOf(true)
     private var isCropping by mutableStateOf(false)
 
-    private val captureResultCallback: (Result<File>) -> Unit = { result ->
-        result.onSuccess { file ->
-            captureFile = file
-            lifecycleScope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    BitmapFactory.decodeFile(file.absolutePath)
-                }
-                if (bmp == null) {
-                    Toast.makeText(
-                        this@ScreenCropActivity,
-                        getString(R.string.screen_capture_error),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    cancelAndFinish()
-                } else {
-                    capturedBitmap = bmp
-                    isCapturing = false
-                }
-            }
-        }.onFailure { err ->
-            Log.w(TAG, "Screen capture failed", err)
-            Toast.makeText(
-                this@ScreenCropActivity,
-                getString(R.string.screen_capture_error),
-                Toast.LENGTH_SHORT
-            ).show()
-            cancelAndFinish()
-        }
-    }
-
-    private val mediaProjectionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val data = result.data
-            if (result.resultCode == RESULT_OK && data != null) {
-                ScreenCaptureBridge.onCaptureResult = captureResultCallback
-                ScreenCaptureService.start(this, result.resultCode, data)
-            } else {
-                cancelAndFinish()
-            }
+    private val ocrLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            // PositionOcrActivity persists the FEN + orientation in HANDOFF_PREFS.
+            reopenMainAndFinish()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         boardSettings = BoardSettings(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = AndroidColor.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = AndroidColor.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                reopenMainAndFinish()
+            }
+        })
+
+        // Consume synchronously from memory so the screenshot + selection box render on frame 1.
+        val initialBitmap = ScreenCaptureHolder.consume()
+        if (initialBitmap == null) {
+            Toast.makeText(this, getString(R.string.screen_capture_error), Toast.LENGTH_SHORT).show()
+            reopenMainAndFinish()
+            return
+        }
+        capturedBitmap = initialBitmap
 
         setContent {
             ChessAnalysisMiniTheme(appTheme = boardSettings.appTheme) {
                 val bmp = capturedBitmap
-                if (!isCapturing && bmp != null) {
+                if (bmp != null) {
                     ScreenCropSelectorScreen(
                         bitmap = bmp,
                         isBusy = isCropping,
-                        onCancel = { cancelAndFinish() },
+                        onCancel = { reopenMainAndFinish() },
                         onConfirmCrop = { normRect -> cropAndOpenOcr(bmp, normRect) }
                     )
                 }
             }
-        }
-
-        if (savedInstanceState == null) {
-            requestScreenCapture()
-        }
-    }
-
-    private fun requestScreenCapture() {
-        try {
-            val projectionManager =
-                getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not launch screen capture consent", e)
-            Toast.makeText(this, getString(R.string.screen_capture_error), Toast.LENGTH_SHORT).show()
-            cancelAndFinish()
         }
     }
 
@@ -177,8 +154,6 @@ class ScreenCropActivity : AppCompatActivity() {
                     if (cropped !== bitmap) {
                         cropped.recycle()
                     }
-                    captureFile?.delete()
-                    captureFile = null
                     outFile
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to crop screenshot", e)
@@ -202,9 +177,8 @@ class ScreenCropActivity : AppCompatActivity() {
                 val ocrIntent = Intent(this@ScreenCropActivity, PositionOcrActivity::class.java).apply {
                     data = uri
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT)
                 }
-                startActivity(ocrIntent)
+                ocrLauncher.launch(ocrIntent)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     overrideActivityTransition(
                         OVERRIDE_TRANSITION_OPEN,
@@ -215,7 +189,6 @@ class ScreenCropActivity : AppCompatActivity() {
                     @Suppress("DEPRECATION")
                     overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
                 }
-                finish()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to open PositionOcrActivity", e)
                 isCropping = false
@@ -228,17 +201,12 @@ class ScreenCropActivity : AppCompatActivity() {
         }
     }
 
-    private fun cancelAndFinish() {
-        setResult(RESULT_CANCELED)
+    private fun reopenMainAndFinish() {
+        FloatingWindowService.show(applicationContext, animateFromOrigin = true)
         finish()
     }
 
     override fun onDestroy() {
-        if (ScreenCaptureBridge.onCaptureResult === captureResultCallback) {
-            ScreenCaptureBridge.onCaptureResult = null
-        }
-        captureFile?.delete()
-        captureFile = null
         capturedBitmap = null
         super.onDestroy()
     }
@@ -294,39 +262,14 @@ private fun ScreenCropSelectorScreen(
     var selection by remember(bitmap) { mutableStateOf(initialRect) }
     val currentSelection by rememberUpdatedState(selection)
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0E0D0C))
-            .systemBarsPadding()
     ) {
-        // Top hint strip
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = stringResource(R.string.screen_crop_hint),
-                color = Color(0xFFEEEEEE),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xCC23201C))
-                    .border(1.dp, Color(0xFF3E3A34), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            )
-        }
-
-        // Captured screenshot + interactive selection box
+        // Full edge-to-edge captured screenshot + interactive selection box
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 8.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
             val containerW = with(density) { maxWidth.toPx() }
             val containerH = with(density) { maxHeight.toPx() }
@@ -515,12 +458,39 @@ private fun ScreenCropSelectorScreen(
             }
         }
 
-        // Bottom controls
+        // Floating top hint strip overlaid on top of the full-screen screenshot
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stringResource(R.string.screen_crop_hint),
+                color = Color(0xFFEEEEEE),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xCC181613))
+                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+
+        // Floating bottom controls overlaid on top of the full-screen screenshot
         Row(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color(0xFF181613))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xD9181613))
+                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

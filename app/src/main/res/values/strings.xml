@@ -22,10 +22,17 @@
     <string name="overlay_permission_title">Overlay Permission Required</string>
     <string name="overlay_permission_message">Allow Chess Analysis Mini to draw over other apps so it can float above your chess book.</string>
     <string name="overlay_grant_permission">Grant Permission</string>
-    <string name="notification_channel_name">Floating Window</string>
-    <string name="notification_return_text">Tap to return to Mini Chess</string>
-    <string name="toast_notification_denied">Notification permission denied. Reopen the app to restore Mini Chess.</string>
-    <string name="toast_minimized_fallback">Mini Chess minimized. Tap the app icon to restore it.</string>
+    <string name="notification_channel_name">Engine CPU Monitor</string>
+    <string name="engine_notif_title_playing">Playing vs Stockfish — High CPU</string>
+    <string name="engine_notif_title_analyzing">Stockfish analysis active — High CPU</string>
+    <string name="engine_notif_title_scanning">Scanning game with Stockfish — High CPU</string>
+    <string name="engine_notif_body">CPU: %1$.1f%% • Battery: %2$s</string>
+    <string name="engine_notif_body_power">CPU: %1$.1f%% • Battery: %2$s • %3$.2fW</string>
+    <string name="engine_notif_battery_pct">%1$d%%</string>
+    <string name="engine_notif_battery_charging">%1$d%% (Charging)</string>
+    <string name="engine_notif_hint">Tap to open • Disable engine when done to save battery</string>
+    <string name="cd_floating_bubble">Restore Mini Chess window</string>
+    <string name="toast_notification_denied">Notification permission denied. Engine CPU alerts will be hidden.</string>
     <string name="toast_open_window_failed">Could not open floating window</string>
     <string name="toast_arrows_cleared">Arrows cleared</string>
     <string name="toast_fen_loaded">FEN loaded from image</string>
@@ -38,6 +45,8 @@
     <string name="cd_close_window">Close floating window</string>
     <string name="cd_flip_board">Flip board</string>
     <string name="cd_draw_arrows">Draw arrows (long-press to clear)</string>
+    <string name="cd_draw_arrows_numbered">Draw numbered arrows (long-press to clear)</string>
+    <string name="cd_disable_arrows">Disable arrow mode (long-press to clear)</string>
     <string name="cd_edit_board">Edit board</string>
     <string name="cd_apply_board">Apply board position</string>
     <string name="cd_import_export">Import PGN, FEN, or scan image</string>
@@ -121,6 +130,7 @@
     <string name="settings_show_legal_dots">Show legal move dots</string>
     <string name="settings_show_turn_indicator">Show turn indicator</string>
     <string name="settings_window_opacity">Floating window opacity</string>
+    <string name="settings_bubble_opacity">Floating bubble opacity</string>
     <string name="settings_move_animation">Move Animation</string>
     <string name="settings_arrow_color">Arrow Color (long-press arrow icon clears)</string>
     <string name="settings_engine_section">Stockfish 18 Engine</string>
@@ -193,6 +203,7 @@
     <string name="screen_crop_full">Full</string>
     <string name="screen_crop_scan">Scan Board</string>
     <string name="screen_capture_error">Could not capture screen</string>
+    <string name="screen_capture_blank_error">Screen capture was blank — this app may block screenshots</string>
     <string name="screen_crop_error">Could not crop selected area</string>
     <string name="screen_crop_image_cd">Captured screen</string>
 </resources>

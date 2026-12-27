@@ -70,11 +70,17 @@ class AnalysisGame {
         private set
 
     var isFlipped by mutableStateOf(false)
-    var isArrowMode by mutableStateOf(false)
+    var arrowDrawMode by mutableStateOf(ArrowDrawMode.OFF)
+    val isArrowMode: Boolean
+        get() = arrowDrawMode != ArrowDrawMode.OFF
     var arrows by mutableStateOf<List<BoardArrow>>(emptyList())
         private set
     var circles by mutableStateOf<List<BoardCircle>>(emptyList())
         private set
+
+    private var lastNumberedSide: PieceColor? = null
+    private var currentArrowStep: Int = 0
+    private var sameStepSideCount: Int = 0
     var selectedSquare by mutableStateOf<Square?>(null)
     var legalTargets by mutableStateOf<List<Move>>(emptyList())
     var pendingPromotion by mutableStateOf<PendingPromotion?>(null)
@@ -170,13 +176,68 @@ class AnalysisGame {
     }
 
     fun toggleArrowMode() {
-        isArrowMode = !isArrowMode
-        if (isArrowMode) {
+        arrowDrawMode = when (arrowDrawMode) {
+            ArrowDrawMode.OFF -> ArrowDrawMode.NORMAL
+            ArrowDrawMode.NORMAL -> ArrowDrawMode.NUMBERED
+            ArrowDrawMode.NUMBERED -> ArrowDrawMode.OFF
+        }
+        if (arrowDrawMode != ArrowDrawMode.OFF) {
             clearSelection()
             if (activePanel == OverlayPanel.EDITOR) {
                 activePanel = OverlayPanel.NONE
             }
         }
+    }
+
+    fun disableArrowMode() {
+        arrowDrawMode = ArrowDrawMode.OFF
+    }
+
+    /**
+     * Handles a user arrow drag gesture according to [arrowDrawMode]:
+     * - [ArrowDrawMode.NORMAL]: draws/toggles an unnumbered arrow using [colorMode].
+     * - [ArrowDrawMode.NUMBERED]: assigns a sequence number (1, 2, 3...) that increments
+     *   whenever the side changes (White <-> Black). Additional arrows for the SAME side
+     *   before switching keep the same number but cycle through distinct colors.
+     */
+    fun drawUserArrow(from: Square, to: Square, colorMode: ArrowColorMode): Boolean {
+        if (from == to) return false
+        if (arrowDrawMode == ArrowDrawMode.NUMBERED) {
+            val existing = arrows.firstOrNull { it.from == from && it.to == to }
+            if (existing != null) {
+                arrows = arrows.filterNot { it.from == from && it.to == to }
+                if (arrows.none { it.number != null }) {
+                    resetArrowNumbering()
+                }
+                return true
+            }
+            if (!currentPosition.isValidArrowMove(from, to)) {
+                return false
+            }
+            val side = currentPosition[from]?.color
+            if (currentArrowStep == 0 || lastNumberedSide == null) {
+                currentArrowStep = 1
+                sameStepSideCount = 0
+                lastNumberedSide = side
+            } else if (side != null && side != lastNumberedSide) {
+                currentArrowStep += 1
+                sameStepSideCount = 0
+                lastNumberedSide = side
+            } else {
+                sameStepSideCount += 1
+            }
+            val palette = if (side == PieceColor.BLACK) BLACK_NUMBERED_PALETTE else WHITE_NUMBERED_PALETTE
+            val color = palette[sameStepSideCount % palette.size]
+            arrows = arrows + BoardArrow(from, to, color, number = currentArrowStep)
+            return true
+        }
+        return toggleArrow(from, to, resolveArrowColor(from, colorMode))
+    }
+
+    private fun resetArrowNumbering() {
+        lastNumberedSide = null
+        currentArrowStep = 0
+        sameStepSideCount = 0
     }
 
     fun resolveArrowColor(originSquare: Square, mode: ArrowColorMode): ArrowColor = when (mode) {
@@ -191,21 +252,24 @@ class AnalysisGame {
         ArrowColorMode.ORANGE -> ArrowColor.ORANGE
     }
 
-    fun toggleArrow(from: Square, to: Square, color: ArrowColor): Boolean {
+    fun toggleArrow(from: Square, to: Square, color: ArrowColor, number: Int? = null): Boolean {
         if (from == to) return false
         val existing = arrows.firstOrNull { it.from == from && it.to == to }
         if (existing != null) {
             arrows = if (existing.color == color) {
                 arrows.filterNot { it.from == from && it.to == to }
             } else {
-                arrows.map { if (it.from == from && it.to == to) BoardArrow(from, to, color) else it }
+                arrows.map { if (it.from == from && it.to == to) BoardArrow(from, to, color, number ?: it.number) else it }
+            }
+            if (arrows.none { it.number != null }) {
+                resetArrowNumbering()
             }
             return true
         }
         if (!currentPosition.isValidArrowMove(from, to)) {
             return false
         }
-        arrows = arrows + BoardArrow(from, to, color)
+        arrows = arrows + BoardArrow(from, to, color, number)
         return true
     }
 
@@ -226,6 +290,7 @@ class AnalysisGame {
         if (arrows.isNotEmpty()) arrows = emptyList()
         if (circles.isNotEmpty()) circles = emptyList()
         if (hintArrow != null) hintArrow = null
+        resetArrowNumbering()
     }
 
     fun startPlayVsEngine(sideChoice: PlaySideChoice, fromCurrentPosition: Boolean) {
@@ -249,7 +314,7 @@ class AnalysisGame {
         playerColor = chosenColor
         gameMode = GameMode.PLAY_VS_ENGINE
         isFlipped = chosenColor == PieceColor.BLACK
-        isArrowMode = false
+        arrowDrawMode = ArrowDrawMode.OFF
         resignedBy = null
         engineLines = emptyList()
         engineArrow = null
@@ -591,7 +656,7 @@ class AnalysisGame {
         treeVersion++
         gameMode = GameMode.ANALYSIS
         resignedBy = null
-        isArrowMode = false
+        arrowDrawMode = ArrowDrawMode.OFF
         engineLines = emptyList()
         engineArrow = null
         engineError = null
@@ -730,7 +795,7 @@ class AnalysisGame {
     fun openEditor() {
         editorPosition = activeNode.position
         editorError = null
-        isArrowMode = false
+        arrowDrawMode = ArrowDrawMode.OFF
         clearAnnotations()
         clearSelection()
         activePanel = OverlayPanel.EDITOR
@@ -780,5 +845,28 @@ class AnalysisGame {
             return false
         }
         return importFen(editorPosition.toFen()).isSuccess
+    }
+
+    companion object {
+        private val WHITE_NUMBERED_PALETTE = listOf(
+            ArrowColor.GREEN,
+            ArrowColor.BLUE,
+            ArrowColor.TEAL,
+            ArrowColor.ORANGE,
+            ArrowColor.PURPLE,
+            ArrowColor.YELLOW,
+            ArrowColor.PINK,
+            ArrowColor.RED
+        )
+        private val BLACK_NUMBERED_PALETTE = listOf(
+            ArrowColor.RED,
+            ArrowColor.ORANGE,
+            ArrowColor.PURPLE,
+            ArrowColor.PINK,
+            ArrowColor.YELLOW,
+            ArrowColor.TEAL,
+            ArrowColor.BLUE,
+            ArrowColor.GREEN
+        )
     }
 }

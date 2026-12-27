@@ -189,8 +189,7 @@ fun ChessAnalysisView(
                         circles = game.circles,
                         engineArrow = displayedEngineArrow,
                         onToggleArrow = { from, to ->
-                            val color = game.resolveArrowColor(from, settings.arrowColorMode)
-                            game.toggleArrow(from, to, color)
+                            game.drawUserArrow(from, to, settings.arrowColorMode)
                         },
                         onToggleCircle = { sq ->
                             val color = game.resolveArrowColor(sq, settings.arrowColorMode)
@@ -327,8 +326,7 @@ fun ChessAnalysisView(
                                 circles = if (isEditing) emptyList() else game.circles,
                                 engineArrow = displayedEngineArrow,
                                 onToggleArrow = { from, to ->
-                                    val color = game.resolveArrowColor(from, settings.arrowColorMode)
-                                    game.toggleArrow(from, to, color)
+                                    game.drawUserArrow(from, to, settings.arrowColorMode)
                                 },
                                 onToggleCircle = { sq ->
                                     val color = game.resolveArrowColor(sq, settings.arrowColorMode)
@@ -1516,6 +1514,36 @@ private fun SettingsOverlay(
                         value = settings.windowOpacity,
                         onValueChange = settings::updateWindowOpacity,
                         valueRange = 0.35f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AccentCyan,
+                            activeTrackColor = AccentCyan,
+                            inactiveTrackColor = ChipBg
+                        ),
+                        modifier = Modifier.height(26.dp)
+                    )
+                }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_bubble_opacity),
+                            color = TextPrimary,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "${(settings.bubbleOpacity * 100).toInt()}%",
+                            color = AccentCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = settings.bubbleOpacity,
+                        onValueChange = settings::updateBubbleOpacity,
+                        valueRange = 0.25f..1f,
                         colors = SliderDefaults.colors(
                             thumbColor = AccentCyan,
                             activeTrackColor = AccentCyan,

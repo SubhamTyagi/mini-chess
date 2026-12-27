@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -680,7 +681,8 @@ fun ChessBoardView(
                             from = squareCenter(arrow.from),
                             to = squareCenter(arrow.to),
                             cellSize = cellSize,
-                            color = Color(arrow.color.argb)
+                            color = Color(arrow.color.argb),
+                            number = arrow.number
                         )
                     }
 
@@ -754,7 +756,8 @@ private fun DrawScope.drawChessArrow(
     from: Offset,
     to: Offset,
     cellSize: Float,
-    color: Color
+    color: Color,
+    number: Int? = null
 ) {
     val dx = to.x - from.x
     val dy = to.y - from.y
@@ -791,4 +794,33 @@ private fun DrawScope.drawChessArrow(
         close()
     }
     drawPath(path = path, color = color)
+
+    if (number != null) {
+        val badgeCenter = Offset(
+            x = sx + (baseX - sx) * 0.45f,
+            y = sy + (baseY - sy) * 0.45f
+        )
+        val badgeRadius = cellSize * 0.165f
+        drawCircle(
+            color = color.copy(alpha = 0.96f),
+            radius = badgeRadius,
+            center = badgeCenter
+        )
+        drawCircle(
+            color = Color.White,
+            radius = badgeRadius,
+            center = badgeCenter,
+            style = Stroke(width = (cellSize * 0.028f).coerceAtLeast(1.5f))
+        )
+        val label = number.toString()
+        val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = android.graphics.Color.WHITE
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textSize = if (label.length >= 2) cellSize * 0.19f else cellSize * 0.23f
+        }
+        val fm = textPaint.fontMetrics
+        val baseline = badgeCenter.y - (fm.ascent + fm.descent) / 2f
+        drawContext.canvas.nativeCanvas.drawText(label, badgeCenter.x, baseline, textPaint)
+    }
 }
