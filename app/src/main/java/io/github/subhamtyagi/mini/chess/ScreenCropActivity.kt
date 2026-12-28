@@ -13,7 +13,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,9 +20,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -35,11 +34,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -260,7 +259,9 @@ private fun ScreenCropSelectorScreen(
     }
 
     var selection by remember(bitmap) { mutableStateOf(initialRect) }
-    val currentSelection by rememberUpdatedState(selection)
+    val dimPath = remember { Path().apply { fillType = PathFillType.EvenOdd } }
+    val handleRadiusPx = with(density) { 26.dp.toPx() }
+    val minSizePx = with(density) { 48.dp.toPx() }
 
     Box(
         modifier = Modifier
@@ -268,195 +269,214 @@ private fun ScreenCropSelectorScreen(
             .background(Color(0xFF0E0D0C))
     ) {
         // Full edge-to-edge captured screenshot + interactive selection box
-        BoxWithConstraints(
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = stringResource(R.string.screen_crop_image_cd),
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
-        ) {
-            val containerW = with(density) { maxWidth.toPx() }
-            val containerH = with(density) { maxHeight.toPx() }
-            val handleRadiusPx = with(density) { 26.dp.toPx() }
-            val minSizePx = with(density) { 48.dp.toPx() }
+        )
 
-            val containerAspect = containerW / containerH.coerceAtLeast(1f)
-            val (imgW, imgH) = if (bmpAspect > containerAspect) {
-                containerW to (containerW / bmpAspect)
-            } else {
-                (containerH * bmpAspect) to containerH
-            }
-            val imgLeft = (containerW - imgW) / 2f
-            val imgTop = (containerH - imgH) / 2f
+        val accent = theme.accent
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(bmpAspect, handleRadiusPx, minSizePx) {
+                    var dragMode = DragMode.NONE
+                    var dragAnchor = Offset.Zero
+                    var startRect = Rect.Zero
+                    var imgW = 1f
+                    var imgH = 1f
+                    var imgLeft = 0f
+                    var imgTop = 0f
 
-            fun normToPx(r: NormRect): Rect = Rect(
-                left = imgLeft + r.left * imgW,
-                top = imgTop + r.top * imgH,
-                right = imgLeft + r.right * imgW,
-                bottom = imgTop + r.bottom * imgH
-            )
+                    fun refreshImageBounds() {
+                        val containerW = size.width.toFloat()
+                        val containerH = size.height.toFloat()
+                        val containerAspect = containerW / containerH.coerceAtLeast(1f)
+                        if (bmpAspect > containerAspect) {
+                            imgW = containerW
+                            imgH = containerW / bmpAspect
+                        } else {
+                            imgW = containerH * bmpAspect
+                            imgH = containerH
+                        }
+                        imgLeft = (containerW - imgW) / 2f
+                        imgTop = (containerH - imgH) / 2f
+                    }
 
-            fun pxToNorm(left: Float, top: Float, right: Float, bottom: Float): NormRect {
-                val l = ((left - imgLeft) / imgW).coerceIn(0f, 1f)
-                val t = ((top - imgTop) / imgH).coerceIn(0f, 1f)
-                val r = ((right - imgLeft) / imgW).coerceIn(0f, 1f)
-                val b = ((bottom - imgTop) / imgH).coerceIn(0f, 1f)
-                return NormRect(
-                    left = minOf(l, r),
-                    top = minOf(t, b),
-                    right = maxOf(l, r),
-                    bottom = maxOf(t, b)
-                )
-            }
+                    fun normToPx(r: NormRect): Rect = Rect(
+                        left = imgLeft + r.left * imgW,
+                        top = imgTop + r.top * imgH,
+                        right = imgLeft + r.right * imgW,
+                        bottom = imgTop + r.bottom * imgH
+                    )
 
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = stringResource(R.string.screen_crop_image_cd),
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(imgLeft, imgTop, imgW, imgH) {
-                        var dragMode = DragMode.NONE
-                        var dragAnchor = Offset.Zero
-                        var startRect = Rect.Zero
-
-                        detectDragGestures(
-                            onDragStart = { pos ->
-                                startRect = normToPx(currentSelection)
-                                val dTL = hypot(pos.x - startRect.left, pos.y - startRect.top)
-                                val dTR = hypot(pos.x - startRect.right, pos.y - startRect.top)
-                                val dBR = hypot(pos.x - startRect.right, pos.y - startRect.bottom)
-                                val dBL = hypot(pos.x - startRect.left, pos.y - startRect.bottom)
-                                val minDist = minOf(dTL, dTR, dBR, dBL)
-
-                                dragAnchor = pos
-                                dragMode = when {
-                                    minDist <= handleRadiusPx -> when (minDist) {
-                                        dTL -> DragMode.TOP_LEFT
-                                        dTR -> DragMode.TOP_RIGHT
-                                        dBR -> DragMode.BOTTOM_RIGHT
-                                        else -> DragMode.BOTTOM_LEFT
-                                    }
-                                    startRect.contains(pos) -> DragMode.MOVE
-                                    else -> DragMode.DRAW_NEW
-                                }
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val pos = change.position
-                                val maxRight = imgLeft + imgW
-                                val maxBottom = imgTop + imgH
-                                val cx = pos.x.coerceIn(imgLeft, maxRight)
-                                val cy = pos.y.coerceIn(imgTop, maxBottom)
-
-                                val updated = when (dragMode) {
-                                    DragMode.TOP_LEFT -> Rect(
-                                        left = cx.coerceAtMost(startRect.right - minSizePx),
-                                        top = cy.coerceAtMost(startRect.bottom - minSizePx),
-                                        right = startRect.right,
-                                        bottom = startRect.bottom
-                                    )
-                                    DragMode.TOP_RIGHT -> Rect(
-                                        left = startRect.left,
-                                        top = cy.coerceAtMost(startRect.bottom - minSizePx),
-                                        right = cx.coerceAtLeast(startRect.left + minSizePx),
-                                        bottom = startRect.bottom
-                                    )
-                                    DragMode.BOTTOM_RIGHT -> Rect(
-                                        left = startRect.left,
-                                        top = startRect.top,
-                                        right = cx.coerceAtLeast(startRect.left + minSizePx),
-                                        bottom = cy.coerceAtLeast(startRect.top + minSizePx)
-                                    )
-                                    DragMode.BOTTOM_LEFT -> Rect(
-                                        left = cx.coerceAtMost(startRect.right - minSizePx),
-                                        top = startRect.top,
-                                        right = startRect.right,
-                                        bottom = cy.coerceAtLeast(startRect.top + minSizePx)
-                                    )
-                                    DragMode.MOVE -> {
-                                        val dx = pos.x - dragAnchor.x
-                                        val dy = pos.y - dragAnchor.y
-                                        val w = startRect.width
-                                        val h = startRect.height
-                                        val nl = (startRect.left + dx).coerceIn(imgLeft, maxRight - w)
-                                        val nt = (startRect.top + dy).coerceIn(imgTop, maxBottom - h)
-                                        Rect(nl, nt, nl + w, nt + h)
-                                    }
-                                    DragMode.DRAW_NEW -> {
-                                        val ax = dragAnchor.x.coerceIn(imgLeft, maxRight)
-                                        val ay = dragAnchor.y.coerceIn(imgTop, maxBottom)
-                                        val l = minOf(ax, cx)
-                                        val t = minOf(ay, cy)
-                                        val r = maxOf(ax, cx)
-                                        val b = maxOf(ay, cy)
-                                        if (r - l < minSizePx || b - t < minSizePx) {
-                                            return@detectDragGestures
-                                        }
-                                        Rect(l, t, r, b)
-                                    }
-                                    DragMode.NONE -> startRect
-                                }
-                                selection = pxToNorm(updated.left, updated.top, updated.right, updated.bottom)
-                            },
-                            onDragEnd = { dragMode = DragMode.NONE },
-                            onDragCancel = { dragMode = DragMode.NONE }
+                    fun pxToNorm(left: Float, top: Float, right: Float, bottom: Float): NormRect {
+                        val l = ((left - imgLeft) / imgW).coerceIn(0f, 1f)
+                        val t = ((top - imgTop) / imgH).coerceIn(0f, 1f)
+                        val r = ((right - imgLeft) / imgW).coerceIn(0f, 1f)
+                        val b = ((bottom - imgTop) / imgH).coerceIn(0f, 1f)
+                        return NormRect(
+                            left = minOf(l, r),
+                            top = minOf(t, b),
+                            right = maxOf(l, r),
+                            bottom = maxOf(t, b)
                         )
                     }
-            ) {
-                val rect = normToPx(selection)
-                val accent = theme.accent
 
-                // Dim everything outside the selection box using even-odd fill.
-                val dimPath = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    addRect(Rect(imgLeft, imgTop, imgLeft + imgW, imgTop + imgH))
-                    addRect(rect)
-                }
-                drawPath(dimPath, color = Color(0x99000000))
+                    detectDragGestures(
+                        onDragStart = { pos ->
+                            refreshImageBounds()
+                            startRect = normToPx(selection)
+                            val dTL = hypot(pos.x - startRect.left, pos.y - startRect.top)
+                            val dTR = hypot(pos.x - startRect.right, pos.y - startRect.top)
+                            val dBR = hypot(pos.x - startRect.right, pos.y - startRect.bottom)
+                            val dBL = hypot(pos.x - startRect.left, pos.y - startRect.bottom)
+                            val minDist = minOf(dTL, dTR, dBR, dBL)
 
-                // Subtle 8x8 alignment grid inside the box to help align chessboard ranks/files.
-                val gridColor = Color(0x55FFFFFF)
-                for (i in 1 until 8) {
-                    val fx = rect.left + rect.width * (i / 8f)
-                    val fy = rect.top + rect.height * (i / 8f)
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(fx, rect.top),
-                        end = Offset(fx, rect.bottom),
-                        strokeWidth = 1.dp.toPx()
+                            dragAnchor = pos
+                            dragMode = when {
+                                minDist <= handleRadiusPx -> when (minDist) {
+                                    dTL -> DragMode.TOP_LEFT
+                                    dTR -> DragMode.TOP_RIGHT
+                                    dBR -> DragMode.BOTTOM_RIGHT
+                                    else -> DragMode.BOTTOM_LEFT
+                                }
+                                startRect.contains(pos) -> DragMode.MOVE
+                                else -> DragMode.DRAW_NEW
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val pos = change.position
+                            val maxRight = imgLeft + imgW
+                            val maxBottom = imgTop + imgH
+                            val cx = pos.x.coerceIn(imgLeft, maxRight)
+                            val cy = pos.y.coerceIn(imgTop, maxBottom)
+
+                            val updated = when (dragMode) {
+                                DragMode.TOP_LEFT -> Rect(
+                                    left = cx.coerceAtMost(startRect.right - minSizePx),
+                                    top = cy.coerceAtMost(startRect.bottom - minSizePx),
+                                    right = startRect.right,
+                                    bottom = startRect.bottom
+                                )
+                                DragMode.TOP_RIGHT -> Rect(
+                                    left = startRect.left,
+                                    top = cy.coerceAtMost(startRect.bottom - minSizePx),
+                                    right = cx.coerceAtLeast(startRect.left + minSizePx),
+                                    bottom = startRect.bottom
+                                )
+                                DragMode.BOTTOM_RIGHT -> Rect(
+                                    left = startRect.left,
+                                    top = startRect.top,
+                                    right = cx.coerceAtLeast(startRect.left + minSizePx),
+                                    bottom = cy.coerceAtLeast(startRect.top + minSizePx)
+                                )
+                                DragMode.BOTTOM_LEFT -> Rect(
+                                    left = cx.coerceAtMost(startRect.right - minSizePx),
+                                    top = startRect.top,
+                                    right = startRect.right,
+                                    bottom = cy.coerceAtLeast(startRect.top + minSizePx)
+                                )
+                                DragMode.MOVE -> {
+                                    val dx = pos.x - dragAnchor.x
+                                    val dy = pos.y - dragAnchor.y
+                                    val w = startRect.width
+                                    val h = startRect.height
+                                    val nl = (startRect.left + dx).coerceIn(imgLeft, maxRight - w)
+                                    val nt = (startRect.top + dy).coerceIn(imgTop, maxBottom - h)
+                                    Rect(nl, nt, nl + w, nt + h)
+                                }
+                                DragMode.DRAW_NEW -> {
+                                    val ax = dragAnchor.x.coerceIn(imgLeft, maxRight)
+                                    val ay = dragAnchor.y.coerceIn(imgTop, maxBottom)
+                                    val l = minOf(ax, cx)
+                                    val t = minOf(ay, cy)
+                                    val r = maxOf(ax, cx)
+                                    val b = maxOf(ay, cy)
+                                    if (r - l < minSizePx || b - t < minSizePx) {
+                                        return@detectDragGestures
+                                    }
+                                    Rect(l, t, r, b)
+                                }
+                                DragMode.NONE -> startRect
+                            }
+                            selection = pxToNorm(updated.left, updated.top, updated.right, updated.bottom)
+                        },
+                        onDragEnd = { dragMode = DragMode.NONE },
+                        onDragCancel = { dragMode = DragMode.NONE }
                     )
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(rect.left, fy),
-                        end = Offset(rect.right, fy),
-                        strokeWidth = 1.dp.toPx()
-                    )
                 }
+                .drawWithCache {
+                    val containerW = size.width
+                    val containerH = size.height
+                    val containerAspect = containerW / containerH.coerceAtLeast(1f)
+                    val imgW = if (bmpAspect > containerAspect) containerW else containerH * bmpAspect
+                    val imgH = if (bmpAspect > containerAspect) containerW / bmpAspect else containerH
+                    val imgLeft = (containerW - imgW) / 2f
+                    val imgTop = (containerH - imgH) / 2f
+                    val imgRect = Rect(imgLeft, imgTop, imgLeft + imgW, imgTop + imgH)
+                    val gridStroke = 1.dp.toPx()
+                    val borderStroke = 2.dp.toPx()
+                    val maxHandleLen = 18.dp.toPx()
+                    val handleStroke = 4.dp.toPx()
+                    onDrawBehind {
+                        val current = selection
+                        val rect = Rect(
+                            left = imgLeft + current.left * imgW,
+                            top = imgTop + current.top * imgH,
+                            right = imgLeft + current.right * imgW,
+                            bottom = imgTop + current.bottom * imgH
+                        )
 
-                // Selection border
-                drawRect(
-                    color = accent,
-                    topLeft = Offset(rect.left, rect.top),
-                    size = Size(rect.width, rect.height),
-                    style = Stroke(width = 2.dp.toPx())
-                )
+                        // Dim everything outside the selection box using even-odd fill.
+                        dimPath.rewind()
+                        dimPath.fillType = PathFillType.EvenOdd
+                        dimPath.addRect(imgRect)
+                        dimPath.addRect(rect)
+                        drawPath(dimPath, color = Color(0x99000000))
 
-                // Prominent L-shaped corner handles
-                val handleLen = 18.dp.toPx().coerceAtMost(minOf(rect.width, rect.height) * 0.35f)
-                val handleStroke = 4.dp.toPx()
-                val corners = listOf(
-                    Triple(Offset(rect.left, rect.top), Offset(rect.left + handleLen, rect.top), Offset(rect.left, rect.top + handleLen)),
-                    Triple(Offset(rect.right, rect.top), Offset(rect.right - handleLen, rect.top), Offset(rect.right, rect.top + handleLen)),
-                    Triple(Offset(rect.right, rect.bottom), Offset(rect.right - handleLen, rect.bottom), Offset(rect.right, rect.bottom - handleLen)),
-                    Triple(Offset(rect.left, rect.bottom), Offset(rect.left + handleLen, rect.bottom), Offset(rect.left, rect.bottom - handleLen))
-                )
-                corners.forEach { (origin, endH, endV) ->
-                    drawLine(color = accent, start = origin, end = endH, strokeWidth = handleStroke)
-                    drawLine(color = accent, start = origin, end = endV, strokeWidth = handleStroke)
+                        // Subtle 8x8 alignment grid inside the box to help align chessboard ranks/files.
+                        val gridColor = Color(0x55FFFFFF)
+                        for (i in 1 until 8) {
+                            val fx = rect.left + rect.width * (i / 8f)
+                            val fy = rect.top + rect.height * (i / 8f)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(fx, rect.top),
+                                end = Offset(fx, rect.bottom),
+                                strokeWidth = gridStroke
+                            )
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(rect.left, fy),
+                                end = Offset(rect.right, fy),
+                                strokeWidth = gridStroke
+                            )
+                        }
+
+                        // Selection border
+                        drawRect(
+                            color = accent,
+                            topLeft = Offset(rect.left, rect.top),
+                            size = Size(rect.width, rect.height),
+                            style = Stroke(width = borderStroke)
+                        )
+
+                        // Prominent L-shaped corner handles
+                        val handleLen = maxHandleLen.coerceAtMost(minOf(rect.width, rect.height) * 0.35f)
+                        drawLine(accent, Offset(rect.left, rect.top), Offset(rect.left + handleLen, rect.top), handleStroke)
+                        drawLine(accent, Offset(rect.left, rect.top), Offset(rect.left, rect.top + handleLen), handleStroke)
+                        drawLine(accent, Offset(rect.right, rect.top), Offset(rect.right - handleLen, rect.top), handleStroke)
+                        drawLine(accent, Offset(rect.right, rect.top), Offset(rect.right, rect.top + handleLen), handleStroke)
+                        drawLine(accent, Offset(rect.right, rect.bottom), Offset(rect.right - handleLen, rect.bottom), handleStroke)
+                        drawLine(accent, Offset(rect.right, rect.bottom), Offset(rect.right, rect.bottom - handleLen), handleStroke)
+                        drawLine(accent, Offset(rect.left, rect.bottom), Offset(rect.left + handleLen, rect.bottom), handleStroke)
+                        drawLine(accent, Offset(rect.left, rect.bottom), Offset(rect.left, rect.bottom - handleLen), handleStroke)
+                    }
                 }
-            }
-        }
+        )
 
         // Floating top hint strip overlaid on top of the full-screen screenshot
         Box(

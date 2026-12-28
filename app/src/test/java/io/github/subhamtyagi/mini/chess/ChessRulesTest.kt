@@ -432,6 +432,155 @@ class ChessRulesTest {
     }
 
     @Test
+    fun numberedArrowsTrackMovedPiecesAcrossSubsequentDraws() {
+        val game = AnalysisGame()
+        // Activate NUMBERED arrow mode (1st -> NORMAL, 2nd -> NUMBERED)
+        game.toggleArrowMode()
+        game.toggleArrowMode()
+        assertEquals(ArrowDrawMode.NUMBERED, game.arrowDrawMode)
+
+        val d1 = Square.fromAlgebraic("d1")!!
+        val d3 = Square.fromAlgebraic("d3")!!
+        val g6 = Square.fromAlgebraic("g6")!!
+        val h5 = Square.fromAlgebraic("h5")!!
+        val e5 = Square.fromAlgebraic("e5")!!
+        val a1 = Square.fromAlgebraic("a1")!!
+        val d2 = Square.fromAlgebraic("d2")!!
+        val e2 = Square.fromAlgebraic("e2")!!
+        val e4 = Square.fromAlgebraic("e4")!!
+        val e6 = Square.fromAlgebraic("e6")!!
+        val d5 = Square.fromAlgebraic("d5")!!
+        val g1 = Square.fromAlgebraic("g1")!!
+        val f3 = Square.fromAlgebraic("f3")!!
+
+        // Step 1: Queen moves d1 -> d3
+        assertTrue(game.drawUserArrow(d1, d3, ArrowColorMode.AUTO))
+        assertEquals(listOf(1), game.arrows.map { it.number })
+
+        // While on #1, invalid knight-jump from d3 is rejected, while continuation d3 -> g6 advances to #2
+        assertFalse("Queen at d3 cannot jump like a knight", game.drawUserArrow(d3, e5, ArrowColorMode.AUTO))
+        assertTrue(game.drawUserArrow(d3, g6, ArrowColorMode.AUTO))
+        assertEquals(listOf(1, 2), game.arrows.map { it.number })
+        assertEquals(ArrowColor.GREEN, game.resolveArrowColor(g6, ArrowColorMode.AUTO))
+
+        // After #1 committed (because #2 started), original square d1 is empty so Queen cannot move from d1
+        assertFalse("Queen already moved off d1 in #1", game.drawUserArrow(d1, h5, ArrowColorMode.AUTO))
+
+        // Live rule snapshot allows a second #2 branch from d3 (d3 -> a3) in a distinct color
+        val a3 = Square.fromAlgebraic("a3")!!
+        val snapshot = game.arrowRuleSnapshot()
+        assertTrue("Queen can branch d3 -> a3 with same #2", snapshot.isValid(d3, a3))
+        assertFalse("Queen left d1 before #2", snapshot.isValid(d1, h5))
+        assertTrue(game.drawUserArrow(d3, a3, ArrowColorMode.AUTO))
+        assertEquals(listOf(1, 2, 2), game.arrows.map { it.number })
+        assertEquals(2, game.arrows.filter { it.number == 2 }.map { it.color }.toSet().size)
+
+        // Toggling off d3 -> a3 and d3 -> g6 puts Queen back at d3 cleanly
+        assertTrue(game.drawUserArrow(d3, a3, ArrowColorMode.AUTO))
+        assertTrue(game.drawUserArrow(d3, g6, ArrowColorMode.AUTO))
+        assertEquals(listOf(1), game.arrows.map { it.number })
+        assertEquals(ArrowColor.GREEN, game.resolveArrowColor(d3, ArrowColorMode.AUTO))
+
+        // Rook moves onto vacated d1; subsequent arrows from d1 use Rook rules (allow d1->d2, reject diagonal d1->e2)
+        assertTrue(game.drawUserArrow(a1, d1, ArrowColorMode.AUTO))
+        assertTrue("Rook on d1 can move vertically to d2", game.drawUserArrow(d1, d2, ArrowColorMode.AUTO))
+        assertTrue(game.drawUserArrow(d1, d2, ArrowColorMode.AUTO)) // toggle back off -> Rook remains on d1
+        assertFalse("Rook on d1 cannot move diagonally", game.drawUserArrow(d1, e2, ArrowColorMode.AUTO))
+
+        // Other pieces also move cleanly: Pawn e2->e4 can push 1 or capture diagonally, not double-push again
+        assertTrue(game.drawUserArrow(e2, e4, ArrowColorMode.AUTO))
+        assertFalse("Pawn at e4 cannot push 2 squares", game.drawUserArrow(e4, e6, ArrowColorMode.AUTO))
+        assertTrue("Pawn at e4 can capture diagonally", game.drawUserArrow(e4, d5, ArrowColorMode.AUTO))
+
+        // Knight moves g1 -> f3 -> e5 cleanly; once step from f3 starts, g1 is vacated
+        assertTrue(game.drawUserArrow(g1, f3, ArrowColorMode.AUTO))
+        assertTrue("Knight at f3 can jump to e5", game.drawUserArrow(f3, e5, ArrowColorMode.AUTO))
+        assertFalse("Knight moved off g1 in prior step", game.drawUserArrow(g1, e2, ArrowColorMode.AUTO))
+    }
+
+    @Test
+    fun numberedArrowsAllowMultipleBranchesFromSameKnightAndContinueFromBoth() {
+        val game = AnalysisGame()
+        // Position with Black Knight on f6 after 1. e4 (and White pieces ready)
+        assertTrue(game.importFen("rnbqkb1r/pppppppp/5n2/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1").isSuccess)
+        game.toggleArrowMode()
+        game.toggleArrowMode()
+
+        val d1 = Square.fromAlgebraic("d1")!!
+        val h5 = Square.fromAlgebraic("h5")!!
+        val f6 = Square.fromAlgebraic("f6")!!
+        val g4 = Square.fromAlgebraic("g4")!!
+        val e4 = Square.fromAlgebraic("e4")!!
+        val h2 = Square.fromAlgebraic("h2")!!
+        val h3 = Square.fromAlgebraic("h3")!!
+        val f2 = Square.fromAlgebraic("f2")!!
+        val c3 = Square.fromAlgebraic("c3")!!
+        val b1 = Square.fromAlgebraic("b1")!!
+
+        // #1: White plays Qh5
+        assertTrue(game.drawUserArrow(d1, h5, ArrowColorMode.AUTO))
+
+        // #2: Black Knight on f6 draws TWO alternative branches (Ng4 and Ne4) with same #2 & distinct colors!
+        assertTrue(game.drawUserArrow(f6, g4, ArrowColorMode.AUTO))
+        val previewSnapshot = game.arrowRuleSnapshot()
+        assertTrue("Preview must allow second branch from f6", previewSnapshot.isValid(f6, e4))
+        assertEquals(PieceColor.BLACK, previewSnapshot.originColor(f6))
+        assertTrue(game.drawUserArrow(f6, e4, ArrowColorMode.AUTO))
+
+        val step2Arrows = game.arrows.filter { it.number == 2 }
+        assertEquals(2, step2Arrows.size)
+        assertEquals(2, step2Arrows.map { it.color }.toSet().size)
+
+        // #3: White plays h2 -> h3 (commits #2 so f6 is vacated while both g4 and e4 hold Black Knight)
+        assertTrue(game.drawUserArrow(h2, h3, ArrowColorMode.AUTO))
+        // #4: Black can continue either Knight branch (Ng4->f2 AND Ne4->c3) with #4 and distinct colors, while f6 is empty
+        assertFalse("Knight left f6 when #2 committed", game.drawUserArrow(f6, g4.offset(1, 0)!!, ArrowColorMode.AUTO))
+        assertTrue("Can continue branch 1 from g4", game.drawUserArrow(g4, f2, ArrowColorMode.AUTO))
+        assertTrue("Can continue branch 2 from e4", game.drawUserArrow(e4, c3, ArrowColorMode.AUTO))
+        val step4Arrows = game.arrows.filter { it.number == 4 }
+        assertEquals(2, step4Arrows.size)
+        assertEquals(2, step4Arrows.map { it.color }.toSet().size)
+        assertTrue(game.drawUserArrow(b1, c3, ArrowColorMode.AUTO))
+    }
+
+    @Test
+    fun numberedArrowsTrackCastlingRookAndEnPassantAndEnemyCapture() {
+        val game = AnalysisGame()
+        assertTrue(game.importFen("r3k2r/8/8/8/3p4/8/4P3/R3K2R w KQkq - 0 1").isSuccess)
+        game.toggleArrowMode()
+        game.toggleArrowMode()
+
+        val e1 = Square.fromAlgebraic("e1")!!
+        val g1 = Square.fromAlgebraic("g1")!!
+        val h1 = Square.fromAlgebraic("h1")!!
+        val f1 = Square.fromAlgebraic("f1")!!
+        val h3 = Square.fromAlgebraic("h3")!!
+        val a3 = Square.fromAlgebraic("a3")!!
+        val e2 = Square.fromAlgebraic("e2")!!
+        val e4 = Square.fromAlgebraic("e4")!!
+        val d4 = Square.fromAlgebraic("d4")!!
+        val e3 = Square.fromAlgebraic("e3")!!
+
+        // 1. White castles kingside (e1 -> g1): Rook moves from h1 to f1
+        assertTrue(game.drawUserArrow(e1, g1, ArrowColorMode.AUTO))
+        assertTrue("Castled rook at f1 moves orthogonally to e1", game.drawUserArrow(f1, e1, ArrowColorMode.AUTO))
+        assertFalse("After castling committed, h1 is empty", game.drawUserArrow(h1, h3, ArrowColorMode.AUTO))
+        assertFalse("Rook now on e1 cannot move diagonally to a3", game.drawUserArrow(e1, a3, ArrowColorMode.AUTO))
+
+        // Verify pawn double-push + en passant visual removal + capture changing square occupant
+        assertTrue(game.drawUserArrow(e2, e4, ArrowColorMode.AUTO))
+        assertTrue("Black pawn captures en passant d4 -> e3", game.drawUserArrow(d4, e3, ArrowColorMode.AUTO))
+        assertEquals(ArrowColor.BLUE, game.resolveArrowColor(e4, ArrowColorMode.AUTO))
+
+        // Black Rook at h8 captures White Rook on e1 across sequential moves -> e1 now holds Black Rook
+        val h8 = Square.fromAlgebraic("h8")!!
+        val e8 = Square.fromAlgebraic("e8")!!
+        assertTrue(game.drawUserArrow(h8, e8, ArrowColorMode.AUTO))
+        assertTrue(game.drawUserArrow(e8, e1, ArrowColorMode.AUTO))
+        assertEquals(ArrowColor.RED, game.resolveArrowColor(e1, ArrowColorMode.AUTO))
+    }
+
+    @Test
     fun splitGamesParsesMultipleAnnotatedGamesSafely() {
         val multiPgn = """
             [Event "Game One"]

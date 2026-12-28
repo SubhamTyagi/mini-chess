@@ -679,9 +679,11 @@ class StockfishController(
         }
     }
 
-    fun resume() {
+    fun resume(triggerSearch: Boolean = true) {
         isPaused = false
-        onStateChanged()
+        if (triggerSearch) {
+            onStateChanged()
+        }
     }
 
     fun shutdown() {

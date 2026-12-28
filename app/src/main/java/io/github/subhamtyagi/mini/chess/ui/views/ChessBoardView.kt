@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.subhamtyagi.mini.chess.R
 import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
+import io.github.subhamtyagi.mini.chess.chess.ArrowRuleSnapshot
 import io.github.subhamtyagi.mini.chess.chess.BoardArrow
 import io.github.subhamtyagi.mini.chess.chess.BoardCircle
 import io.github.subhamtyagi.mini.chess.chess.BoardTheme
@@ -142,6 +143,7 @@ fun ChessBoardView(
     arrowColorMode: ArrowColorMode = ArrowColorMode.AUTO,
     arrows: List<BoardArrow> = emptyList(),
     circles: List<BoardCircle> = emptyList(),
+    arrowRuleSnapshot: ArrowRuleSnapshot? = null,
     engineArrow: BoardArrow? = null,
     onToggleArrow: (Square, Square) -> Unit = { _, _ -> },
     onToggleCircle: (Square) -> Unit = {},
@@ -401,6 +403,7 @@ fun ChessBoardView(
                 position = position,
                 isFlipped = isFlipped,
                 arrowColorMode = arrowColorMode,
+                arrowRuleSnapshot = arrowRuleSnapshot,
                 engineArrow = engineArrow,
                 arrows = arrows,
                 circles = circles,

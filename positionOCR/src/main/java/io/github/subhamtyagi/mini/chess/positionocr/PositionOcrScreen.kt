@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -282,9 +283,10 @@ private fun OcrBoardComparisonRow(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(text = stringResource(R.string.ocr_cropped_board), color = OcrTextMuted, fontSize = 11.sp)
-            if (warpedBoard != null) {
+            val warpedImageBitmap = remember(warpedBoard) { warpedBoard?.asImageBitmap() }
+            if (warpedImageBitmap != null) {
                 Image(
-                    bitmap = warpedBoard.asImageBitmap(),
+                    bitmap = warpedImageBitmap,
                     contentDescription = stringResource(R.string.ocr_cropped_board_cd),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier

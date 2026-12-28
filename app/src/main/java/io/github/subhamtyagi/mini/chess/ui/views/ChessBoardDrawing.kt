@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import io.github.subhamtyagi.mini.chess.chess.ArrowColor
 import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
+import io.github.subhamtyagi.mini.chess.chess.ArrowRuleSnapshot
 import io.github.subhamtyagi.mini.chess.chess.BoardArrow
 import io.github.subhamtyagi.mini.chess.chess.BoardCircle
 import io.github.subhamtyagi.mini.chess.chess.BoardTheme
@@ -149,6 +150,7 @@ internal fun BoardAnnotationsCanvas(
     position: ChessPosition,
     isFlipped: Boolean,
     arrowColorMode: ArrowColorMode,
+    arrowRuleSnapshot: ArrowRuleSnapshot?,
     engineArrow: BoardArrow?,
     arrows: List<BoardArrow>,
     circles: List<BoardCircle>,
@@ -212,10 +214,14 @@ internal fun BoardAnnotationsCanvas(
 
                     val previewFrom = previewFromProvider()
                     val previewTo = previewToProvider()
-                    if (previewFrom != null && previewTo != null && previewFrom != previewTo &&
-                        position.isValidArrowMove(previewFrom, previewTo)
-                    ) {
-                        val previewColor = resolvePreviewArrowColor(arrowColorMode, position[previewFrom]?.color)
+                    val isPreviewValid = if (previewFrom != null && previewTo != null && previewFrom != previewTo) {
+                        arrowRuleSnapshot?.isValid(previewFrom, previewTo)
+                            ?: position.isValidArrowMove(previewFrom, previewTo)
+                    } else false
+                    if (isPreviewValid && previewFrom != null && previewTo != null) {
+                        val originColor = arrowRuleSnapshot?.originColor(previewFrom)
+                            ?: position[previewFrom]?.color
+                        val previewColor = resolvePreviewArrowColor(arrowColorMode, originColor)
                         drawChessArrow(
                             from = squareCenter(previewFrom),
                             to = squareCenter(previewTo),

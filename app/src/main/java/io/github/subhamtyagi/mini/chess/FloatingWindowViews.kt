@@ -67,6 +67,15 @@ internal class FloatingWindowViews(val root: View) {
         hintButton, takebackButton, statsButton, resignButton, exitPlayButton
     )
     val footerBigNavButtons: List<ImageView> = listOf(navPrevButton, navNextButton)
+
+    // R.layout.floating_activity inflates directly in compact mini-window chrome (0).
+    var appliedChromeState: Int = 0
+    var appliedWindowTheme: AppTheme? = null
+    var rootBgDrawable: GradientDrawable? = null
+    var turnBgDrawable: GradientDrawable? = null
+    var lastTurnSide: PieceColor? = null
+    var lastArrowDrawMode: ArrowDrawMode? = null
+    var lastEditingIcon: Boolean? = null
 }
 
 private val ResignTint = ColorStateList.valueOf(Color.parseColor("#FF6B6B"))
@@ -76,6 +85,14 @@ internal fun FloatingWindowViews.applyChromeModeLayout(
     fullScreenWindow: Boolean,
     focusActive: Boolean
 ) {
+    val targetState = when {
+        focusActive -> 2
+        fullScreenWindow -> 1
+        else -> 0
+    }
+    if (appliedChromeState == targetState) return
+    appliedChromeState = targetState
+
     if (focusActive) {
         moveHandler.visibility = View.GONE
         footer.visibility = View.GONE
@@ -190,18 +207,24 @@ internal fun FloatingWindowViews.applyWindowTheme(
     val activeTint = ColorStateList.valueOf(appTheme.accent.toArgb())
     val normalTint = ColorStateList.valueOf(appTheme.textPrimary.toArgb())
 
-    root.background = GradientDrawable().apply {
+    val bg = rootBgDrawable ?: GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = context.dpToPx(10).toFloat()
-        setColor(appTheme.bg.toArgb())
-        setStroke(context.dpToPx(1).coerceAtLeast(1), appTheme.accent.toArgb())
+        rootBgDrawable = this
+        root.background = this
     }
-    listOf(
-        hideButton, closeButton, resetButton,
-        scanScreenButton, analyzeGameButton, navFirstButton, navPrevButton,
-        navNextButton, navLastButton, takebackButton,
-        focusButton, resizeHandler
-    ).forEach { ImageViewCompat.setImageTintList(it, normalTint) }
+    bg.setColor(appTheme.bg.toArgb())
+    bg.setStroke(context.dpToPx(1).coerceAtLeast(1), appTheme.accent.toArgb())
+
+    if (appliedWindowTheme != appTheme) {
+        appliedWindowTheme = appTheme
+        listOf(
+            hideButton, closeButton, resetButton,
+            scanScreenButton, analyzeGameButton, navFirstButton, navPrevButton,
+            navNextButton, navLastButton, takebackButton,
+            focusButton, resizeHandler
+        ).forEach { ImageViewCompat.setImageTintList(it, normalTint) }
+    }
 
     val numberedTint = arrowNumberedTint(appTheme)
     ImageViewCompat.setImageTintList(
@@ -253,17 +276,20 @@ internal fun FloatingWindowViews.syncControlsAndStatus(
     // Preserve the two-tone black & white colors on ic_flip; rotate to show orientation.
     flipButton.rotation = if (flipped) 180f else 0f
 
-    arrowButton.setImageResource(
-        if (arrowDrawMode == ArrowDrawMode.NUMBERED) R.drawable.ic_arrow_numbered
-        else R.drawable.ic_arrow
-    )
-    arrowButton.contentDescription = context.getString(
-        when (arrowDrawMode) {
-            ArrowDrawMode.OFF -> R.string.cd_draw_arrows
-            ArrowDrawMode.NORMAL -> R.string.cd_draw_arrows_numbered
-            ArrowDrawMode.NUMBERED -> R.string.cd_disable_arrows
-        }
-    )
+    if (lastArrowDrawMode != arrowDrawMode) {
+        lastArrowDrawMode = arrowDrawMode
+        arrowButton.setImageResource(
+            if (arrowDrawMode == ArrowDrawMode.NUMBERED) R.drawable.ic_arrow_numbered
+            else R.drawable.ic_arrow
+        )
+        arrowButton.contentDescription = context.getString(
+            when (arrowDrawMode) {
+                ArrowDrawMode.OFF -> R.string.cd_draw_arrows
+                ArrowDrawMode.NORMAL -> R.string.cd_draw_arrows_numbered
+                ArrowDrawMode.NUMBERED -> R.string.cd_disable_arrows
+            }
+        )
+    }
     ImageViewCompat.setImageTintList(
         arrowButton,
         when (arrowDrawMode) {
@@ -276,10 +302,13 @@ internal fun FloatingWindowViews.syncControlsAndStatus(
     ImageViewCompat.setImageTintList(playSfButton, if (panel == OverlayPanel.PLAY_SETUP) activeTint else normalTint)
 
     val editing = panel == OverlayPanel.EDITOR
-    editButton.setImageResource(if (editing) R.drawable.ic_check else R.drawable.ic_edit)
-    editButton.contentDescription = context.getString(
-        if (editing) R.string.cd_apply_board else R.string.cd_edit_board
-    )
+    if (lastEditingIcon != editing) {
+        lastEditingIcon = editing
+        editButton.setImageResource(if (editing) R.drawable.ic_check else R.drawable.ic_edit)
+        editButton.contentDescription = context.getString(
+            if (editing) R.string.cd_apply_board else R.string.cd_edit_board
+        )
+    }
     ImageViewCompat.setImageTintList(editButton, if (editing) activeTint else normalTint)
     ImageViewCompat.setImageTintList(fenPgnButton, if (panel == OverlayPanel.IMPORT_EXPORT) activeTint else normalTint)
     ImageViewCompat.setImageTintList(settingsButton, if (panel == OverlayPanel.SETTINGS) activeTint else normalTint)
@@ -306,11 +335,16 @@ internal fun FloatingWindowViews.syncControlsAndStatus(
 
     val side = if (editing) analysisGame.editorPosition.sideToMove else analysisGame.currentPosition.sideToMove
     turnIndicator.visibility = if (showTurn) View.VISIBLE else View.GONE
-    turnIndicator.background = GradientDrawable().apply {
+    val turnBg = turnBgDrawable ?: GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = context.dpToPx(2).toFloat()
-        setColor(if (side == PieceColor.WHITE) Color.WHITE else Color.BLACK)
         setStroke(context.dpToPx(1), Color.parseColor("#999999"))
+        turnBgDrawable = this
+        turnIndicator.background = this
+    }
+    if (lastTurnSide != side) {
+        lastTurnSide = side
+        turnBg.setColor(if (side == PieceColor.WHITE) Color.WHITE else Color.BLACK)
     }
 
     updateStatusBadge(context, statusBadge, status, appTheme)

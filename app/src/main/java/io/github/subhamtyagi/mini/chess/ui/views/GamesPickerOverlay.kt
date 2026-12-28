@@ -37,6 +37,14 @@ import io.github.subhamtyagi.mini.chess.R
 import io.github.subhamtyagi.mini.chess.chess.PgnGameEntry
 import io.github.subhamtyagi.mini.chess.ui.theme.LocalAppTheme
 
+private data class GamePickerRowColors(
+    val textPrimary: Color,
+    val textMuted: Color,
+    val accent: Color,
+    val comment: Color,
+    val panelBg: Color
+)
+
 @Composable
 internal fun GamesPickerOverlay(
     games: List<PgnGameEntry>,
@@ -59,7 +67,17 @@ internal fun GamesPickerOverlay(
         }
     }
 
-    val scrimColor = if (LocalAppTheme.current.isDark) Color(0xE6100F0D) else Color(0xCCECE8DF)
+    val theme = LocalAppTheme.current
+    val scrimColor = if (theme.isDark) Color(0xE6100F0D) else Color(0xCCECE8DF)
+    val rowColors = remember(theme) {
+        GamePickerRowColors(
+            textPrimary = theme.textPrimary,
+            textMuted = theme.textMuted,
+            accent = theme.accent,
+            comment = theme.comment,
+            panelBg = theme.bg
+        )
+    }
     ModalOverlayCard(
         outerPadding = 12.dp,
         innerPadding = 12.dp,
@@ -199,10 +217,15 @@ internal fun GamesPickerOverlay(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                items(items = filteredGames, key = { it.index }) { entry ->
+                items(
+                    items = filteredGames,
+                    key = { it.index },
+                    contentType = { 0 }
+                ) { entry ->
                     GamePickerRow(
                         entry = entry,
                         isCurrent = entry.index == currentGameIndex,
+                        colors = rowColors,
                         onSelect = { onSelectGame(entry) }
                     )
                 }
@@ -215,16 +238,17 @@ internal fun GamesPickerOverlay(
 private fun GamePickerRow(
     entry: PgnGameEntry,
     isCurrent: Boolean,
+    colors: GamePickerRowColors,
     onSelect: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .background(if (isCurrent) Color(0xFF1B3A42) else PanelBg)
+            .background(if (isCurrent) Color(0xFF1B3A42) else colors.panelBg)
             .border(
                 width = 1.dp,
-                color = if (isCurrent) AccentCyan else Color.Transparent,
+                color = if (isCurrent) colors.accent else Color.Transparent,
                 shape = RoundedCornerShape(6.dp)
             )
             .clickable { onSelect() }
@@ -233,7 +257,7 @@ private fun GamePickerRow(
     ) {
         Text(
             text = "${entry.index + 1}.",
-            color = if (isCurrent) AccentCyan else TextMuted,
+            color = if (isCurrent) colors.accent else colors.textMuted,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.width(30.dp)
@@ -241,7 +265,7 @@ private fun GamePickerRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.title,
-                color = if (isCurrent) Color.White else TextPrimary,
+                color = if (isCurrent) Color.White else colors.textPrimary,
                 fontSize = 13.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -250,7 +274,7 @@ private fun GamePickerRow(
             if (entry.subtitle.isNotBlank()) {
                 Text(
                     text = entry.subtitle,
-                    color = TextMuted,
+                    color = colors.textMuted,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -260,7 +284,7 @@ private fun GamePickerRow(
         if (entry.hasComments) {
             Text(
                 text = stringResource(R.string.analyzer_notes_badge),
-                color = CommentColor,
+                color = colors.comment,
                 fontSize = 9.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))

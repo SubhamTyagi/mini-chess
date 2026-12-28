@@ -527,6 +527,11 @@ private fun AnalysisBoard(
     modifier: Modifier = Modifier
 ) {
     val activePosition = if (isEditing) game.editorPosition else game.currentPosition
+    val arrows = if (isEditing) emptyList() else game.arrows
+    val arrowDrawMode = game.arrowDrawMode
+    val arrowRuleSnapshot = remember(activePosition, arrows, arrowDrawMode, isEditing) {
+        if (isEditing) null else game.arrowRuleSnapshot()
+    }
     val checkSquare = remember(activePosition, isEditing) {
         if (isEditing) null else game.checkSquare()
     }
@@ -552,8 +557,9 @@ private fun AnalysisBoard(
         showLegalMoves = settings.showLegalMoves,
         isArrowMode = game.isArrowMode && !isEditing,
         arrowColorMode = settings.arrowColorMode,
-        arrows = if (isEditing) emptyList() else game.arrows,
+        arrows = arrows,
         circles = if (isEditing) emptyList() else game.circles,
+        arrowRuleSnapshot = arrowRuleSnapshot,
         engineArrow = displayedEngineArrow,
         onToggleArrow = { from, to ->
             game.drawUserArrow(from, to, settings.arrowColorMode)

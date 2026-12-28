@@ -89,7 +89,10 @@ class FloatingWindowService : Service() {
     private var isFloatingViewAttached = false
     private var isWindowHidden = false
     private var isMinimizeAnimating = false
-    private var isOpenAnimating = false
+    private var isOpenAnimating by mutableStateOf(false)
+    private var openAnimActive = false
+    private var openingWarmUpScheduled = false
+    private var deferredSessionSnapshot: io.github.subhamtyagi.mini.chess.chess.WindowSessionSnapshot? = null
     private var minimizeGeneration = 0
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sessionRestoreJob: Job? = null
@@ -121,14 +124,15 @@ class FloatingWindowService : Service() {
                 )
             }
         )
-        serviceScope.launch(Dispatchers.Default) {
-            OpeningBook.warmUp()
-        }
         sessionRestoreJob = serviceScope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 sessionStore.loadWindowSessionSnapshot()
             }
             if (isInitialSessionRestorePending && analysisGame.treeVersion == 0 && snapshot != null) {
+                if (openAnimActive) {
+                    deferredSessionSnapshot = snapshot
+                    return@launch
+                }
                 sessionStore.applyWindowSessionSnapshot(analysisGame, snapshot)
             }
             isInitialSessionRestorePending = false
@@ -181,7 +185,7 @@ class FloatingWindowService : Service() {
             prefs.edit()
                 .remove(PositionOcrActivity.KEY_PENDING_FEN)
                 .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
-                .commit()
+                .apply()
             importOcrFen(handedOff, blackAtBottom)
         }
     }
@@ -307,19 +311,25 @@ class FloatingWindowService : Service() {
         )
         clampLayoutParams(lp)
 
+        val focusActive = boardSettings.fullScreenWindow && isFocusMode
+        views.applyChromeModeLayout(this, boardSettings.fullScreenWindow, focusActive)
+        views.applyWindowTheme(this, boardSettings.appTheme, analysisGame, boardSettings)
+
         if (animateFromOrigin) {
-            // Keep invisible until Compose finishes its first real layout/pre-draw pass
-            // so the full bloom animation plays visibly from the tapped icon/bubble.
+            // Keep invisible until Compose finishes its first layout pass so bloom starts cleanly.
             isOpenAnimating = true
+            openAnimActive = false
             view.alpha = 0f
             view.scaleX = WINDOW_COLLAPSE_SCALE
             view.scaleY = WINDOW_COLLAPSE_SCALE
         } else {
             isOpenAnimating = false
+            openAnimActive = false
         }
 
         if (!addViewSafe(view, lp)) {
             isOpenAnimating = false
+            openAnimActive = false
             owner.onDestroy()
             return false
         }
@@ -329,11 +339,13 @@ class FloatingWindowService : Service() {
         floatingView = view
         params = lp
         isWindowHidden = false
-        stockfishController.resume()
-        syncEngineNotification()
 
         if (animateFromOrigin) {
-            scheduleOpenBloomAnimation(view, lp, effectiveOrigin)
+            scheduleOpenBloomAnimation(view, views, lp, effectiveOrigin)
+        } else {
+            stockfishController.resume()
+            syncEngineNotification()
+            scheduleOpeningBookWarmUp()
         }
 
         attachWindowListeners(views)
@@ -390,17 +402,20 @@ class FloatingWindowService : Service() {
         }
         val focusActive = fullScreenWindow && isFocusMode
         val editorSide = analysisGame.editorPosition.sideToMove
+        val animatingOpen = isOpenAnimating
 
-        KeyedSideEffect(windowOpacity, fullScreenWindow) {
-            if (!isOpenAnimating) {
+        KeyedSideEffect(windowOpacity, fullScreenWindow, animatingOpen) {
+            if (!animatingOpen) {
                 views.root.alpha = if (fullScreenWindow) 1f else windowOpacity
             }
         }
         KeyedSideEffect(bubbleOpacity, appTheme) {
             floatingBubble.updateAppearance()
         }
-        KeyedSideEffect(gameMode, isGameOver, engineEnabled, isScanningGame) {
-            syncEngineNotification()
+        KeyedSideEffect(gameMode, isGameOver, engineEnabled, isScanningGame, animatingOpen) {
+            if (!animatingOpen) {
+                syncEngineNotification()
+            }
         }
         KeyedSideEffect(fullScreenWindow, panel) {
             if (!fullScreenWindow || panel != OverlayPanel.NONE) {
@@ -422,12 +437,16 @@ class FloatingWindowService : Service() {
             boardSettings.engineStrengthMode, boardSettings.engineElo,
             boardSettings.engineSkillLevel, boardSettings.playTimeControlMode,
             boardSettings.engineMoveTimeMs, boardSettings.enginePlayDepth,
-            boardSettings.engineClockPresetIndex
+            boardSettings.engineClockPresetIndex, animatingOpen
         ) {
-            stockfishController.onStateChanged()
+            if (!animatingOpen) {
+                stockfishController.onStateChanged()
+            }
         }
-        KeyedSideEffect(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel) {
-            syncWindowBoundsForState(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel)
+        KeyedSideEffect(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel, animatingOpen) {
+            if (!animatingOpen) {
+                syncWindowBoundsForState(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel)
+            }
         }
         KeyedSideEffect(appTheme) {
             views.applyWindowTheme(this@FloatingWindowService, appTheme, analysisGame, boardSettings)
@@ -462,9 +481,15 @@ class FloatingWindowService : Service() {
         val lp = params ?: return
         val root = floatingView ?: return
         if (!isFloatingViewAttached) return
+        val prevX = lp.x
+        val prevY = lp.y
+        val prevW = lp.width
+        val prevH = lp.height
         if (fullScreenWindow) {
             applyFullScreenBounds(lp)
-            updateViewLayoutSafe(root, lp)
+            if (lp.x != prevX || lp.y != prevY || lp.width != prevW || lp.height != prevH) {
+                updateViewLayoutSafe(root, lp)
+            }
             return
         }
         val chromeH = dpToPx(FLOATING_CHROME_HEIGHT_DP)
@@ -474,12 +499,10 @@ class FloatingWindowService : Service() {
                 if (lp.height < minEditorH) {
                     lp.height = minEditorH
                     clampLayoutParams(lp)
-                    updateViewLayoutSafe(root, lp)
                 }
             }
             OverlayPanel.NONE -> {
                 restoreMiniWindowBounds(lp, showMoveList, showEngineLines, engineEnabled, gameMode)
-                updateViewLayoutSafe(root, lp)
             }
             OverlayPanel.IMPORT_EXPORT,
             OverlayPanel.SETTINGS,
@@ -488,9 +511,11 @@ class FloatingWindowService : Service() {
                 // Restore mini window bounds if user just toggled fullScreenWindow OFF while in Settings.
                 if (lp.width >= resources.displayMetrics.widthPixels) {
                     restoreMiniWindowBounds(lp, showMoveList, showEngineLines, engineEnabled, gameMode)
-                    updateViewLayoutSafe(root, lp)
                 }
             }
+        }
+        if (lp.x != prevX || lp.y != prevY || lp.width != prevW || lp.height != prevH) {
+            updateViewLayoutSafe(root, lp)
         }
     }
 
@@ -518,8 +543,40 @@ class FloatingWindowService : Service() {
         clampLayoutParams(lp)
     }
 
+    private fun scheduleOpeningBookWarmUp() {
+        if (openingWarmUpScheduled || OpeningBook.isReady) return
+        openingWarmUpScheduled = true
+        serviceScope.launch(Dispatchers.Default) {
+            delay(350L)
+            OpeningBook.warmUp()
+        }
+    }
+
+    private fun applyDeferredSessionSnapshotIfPending() {
+        val pendingSnapshot = deferredSessionSnapshot ?: return
+        deferredSessionSnapshot = null
+        if (isInitialSessionRestorePending && analysisGame.treeVersion == 0) {
+            sessionStore.applyWindowSessionSnapshot(analysisGame, pendingSnapshot)
+            isInitialSessionRestorePending = false
+        }
+    }
+
+    private fun finishOpenAnimation(view: View, animGen: Int) {
+        if (animGen != minimizeGeneration) return
+        openAnimActive = false
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.alpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
+
+        applyDeferredSessionSnapshotIfPending()
+        stockfishController.resume(triggerSearch = false)
+        isOpenAnimating = false
+        scheduleOpeningBookWarmUp()
+    }
+
     private fun scheduleOpenBloomAnimation(
         view: View,
+        views: FloatingWindowViews,
         lp: WindowManager.LayoutParams,
         effectiveOrigin: Pair<Float, Float>?
     ) {
@@ -528,6 +585,7 @@ class FloatingWindowService : Service() {
         val startBloom = {
             if (!started && animGen == minimizeGeneration && view === floatingView && isFloatingViewAttached) {
                 started = true
+                openAnimActive = true
                 val targetAlpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
                 val (pivotX, pivotY) = if (effectiveOrigin != null) {
                     computeBubblePivot(lp, effectiveOrigin)
@@ -546,29 +604,23 @@ class FloatingWindowService : Service() {
                     .alpha(targetAlpha)
                     .setDuration(OPEN_ANIM_DURATION_MS)
                     .setInterpolator(IOS_OPEN_INTERPOLATOR)
-                    .withEndAction {
-                        if (animGen == minimizeGeneration) {
-                            isOpenAnimating = false
-                            view.scaleX = 1f
-                            view.scaleY = 1f
-                            view.alpha = if (boardSettings.fullScreenWindow) 1f else boardSettings.windowOpacity
-                        }
-                    }
+                    .withLayer()
+                    .withEndAction { finishOpenAnimation(view, animGen) }
                     .start()
             }
         }
         view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (view.width <= 0 || view.height <= 0) return true
+                if (view.width <= 0 || view.height <= 0 || views.gameView.height <= 0) return true
                 if (view.viewTreeObserver.isAlive) {
                     view.viewTreeObserver.removeOnPreDrawListener(this)
                 }
-                view.postOnAnimation { startBloom() }
+                startBloom()
                 return true
             }
         })
         // Safety fallback in case pre-draw is delayed or skipped.
-        view.postDelayed({ startBloom() }, 450L)
+        view.postDelayed({ startBloom() }, 350L)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -713,7 +765,7 @@ class FloatingWindowService : Service() {
                 .edit()
                 .remove(PositionOcrActivity.KEY_PENDING_FEN)
                 .remove(PositionOcrActivity.KEY_PENDING_BLACK_AT_BOTTOM)
-                .commit()
+                .apply()
         }
     }
 
@@ -789,6 +841,7 @@ class FloatingWindowService : Service() {
             .alpha(0f)
             .setDuration(CLOSE_ANIM_DURATION_MS)
             .setInterpolator(IOS_CLOSE_INTERPOLATOR)
+            .withLayer()
             .withEndAction {
                 if (currentGen != minimizeGeneration) return@withEndAction
                 isMinimizeAnimating = false
@@ -804,6 +857,8 @@ class FloatingWindowService : Service() {
         minimizeGeneration++
         isMinimizeAnimating = false
         isOpenAnimating = false
+        openAnimActive = false
+        deferredSessionSnapshot = null
         if (::floatingBubble.isInitialized) floatingBubble.hide()
         if (::engineNotificationController.isInitialized) engineNotificationController.stop()
         stockfishController.shutdown()
@@ -846,8 +901,11 @@ class FloatingWindowService : Service() {
     }
 
     private fun detachAndDestroyFloatingView() {
+        openAnimActive = false
+        isOpenAnimating = false
+        applyDeferredSessionSnapshotIfPending()
         if (!isInitialSessionRestorePending && ::sessionStore.isInitialized) {
-            sessionStore.saveWindowSession(analysisGame, commit = true)
+            sessionStore.saveWindowSession(analysisGame, commit = false)
         }
         val view = floatingView
         val lp = params

@@ -154,6 +154,88 @@ class ChessPosition private constructor(
         }
     }
 
+    /**
+     * Applies one step of numbered visual arrows simultaneously using pre-step board occupants
+     * so multiple alternative arrows from the same square (e.g. Nf6->g5 and Nf6->e5) both
+     * resolve from their pre-step origin, then vacate the origin and populate every destination.
+     */
+    internal fun applyArrowStep(
+        stepArrows: List<BoardArrow>,
+        previousDoublePushTargets: Set<Square> = emptySet()
+    ): Pair<ChessPosition, Set<Square>> {
+        if (stepArrows.isEmpty()) return this to emptySet()
+        val next = board.copyOf()
+        val landedPieces = ArrayList<Pair<Square, Piece>>(stepArrows.size)
+        val newDoublePushes = mutableSetOf<Square>()
+        var nextCastling = castlingRights
+        var lastMovingColor = sideToMove
+
+        for (arrow in stepArrows) {
+            val moving = board[arrow.from.index] ?: continue
+            lastMovingColor = moving.color
+            next[arrow.from.index] = null
+
+            if (moving.type == PieceType.KING && abs(arrow.to.file - arrow.from.file) == 2 && arrow.from.rank == arrow.to.rank) {
+                val rookMove = when {
+                    moving.color == PieceColor.WHITE && arrow.from == Square.E1 && arrow.to == Square.G1 ->
+                        Square.H1 to Square.F1
+                    moving.color == PieceColor.WHITE && arrow.from == Square.E1 && arrow.to == Square.C1 ->
+                        Square.A1 to Square.D1
+                    moving.color == PieceColor.BLACK && arrow.from == Square.E8 && arrow.to == Square.G8 ->
+                        Square.H8 to Square.F8
+                    moving.color == PieceColor.BLACK && arrow.from == Square.E8 && arrow.to == Square.C8 ->
+                        Square.A8 to Square.D8
+                    else -> null
+                }
+                if (rookMove != null) {
+                    val rook = board[rookMove.first.index]
+                    if (rook != null && rook.type == PieceType.ROOK) {
+                        next[rookMove.first.index] = null
+                        landedPieces.add(rookMove.second to rook)
+                    }
+                }
+            }
+
+            if (moving.type == PieceType.PAWN && arrow.from.file != arrow.to.file && board[arrow.to.index] == null) {
+                val capturedPawnSq = Square.of(arrow.to.file, arrow.from.rank)
+                val epPiece = board[capturedPawnSq.index]
+                if (capturedPawnSq in previousDoublePushTargets &&
+                    epPiece != null &&
+                    epPiece.type == PieceType.PAWN &&
+                    epPiece.color != moving.color
+                ) {
+                    next[capturedPawnSq.index] = null
+                }
+            }
+
+            if (moving.type == PieceType.PAWN && abs(arrow.to.rank - arrow.from.rank) == 2) {
+                newDoublePushes.add(arrow.to)
+            }
+
+            val landed = if (moving.type == PieceType.PAWN && (arrow.to.rank == 7 || arrow.to.rank == 0)) {
+                Piece(moving.color, PieceType.QUEEN)
+            } else {
+                moving
+            }
+            landedPieces.add(arrow.to to landed)
+            nextCastling = updateCastlingRights(nextCastling, Move(arrow.from, arrow.to))
+        }
+
+        for ((sq, piece) in landedPieces) {
+            next[sq.index] = piece
+        }
+
+        val updated = ChessPosition(
+            board = next,
+            sideToMove = lastMovingColor.opposite,
+            castlingRights = nextCastling,
+            enPassantSquare = null,
+            halfMoveClock = halfMoveClock,
+            fullMoveNumber = fullMoveNumber
+        )
+        return updated to newDoublePushes
+    }
+
     fun applyNullMove(): ChessPosition? {
         if (isInCheck(sideToMove)) return null
         return ChessPosition(

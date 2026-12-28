@@ -185,8 +185,12 @@ class AnalysisGame {
     fun drawUserArrow(from: Square, to: Square, colorMode: ArrowColorMode): Boolean =
         annotations.drawUserArrow(currentPosition, from, to, colorMode)
 
+    fun effectiveArrowPosition(): ChessPosition = annotations.projectedPosition(currentPosition)
+
+    fun arrowRuleSnapshot(): ArrowRuleSnapshot = annotations.arrowRuleSnapshot(currentPosition)
+
     fun resolveArrowColor(originSquare: Square, mode: ArrowColorMode): ArrowColor =
-        annotations.resolveArrowColor(currentPosition, originSquare, mode)
+        annotations.resolveArrowColor(effectiveArrowPosition(), originSquare, mode)
 
     fun toggleArrow(from: Square, to: Square, color: ArrowColor, number: Int? = null): Boolean =
         annotations.toggleArrow(currentPosition, from, to, color, number)

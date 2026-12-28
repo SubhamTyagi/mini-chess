@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,12 +81,14 @@ internal fun ImportExportOverlay(
     val detectedFormat = remember(text) { detectImportFormat(text) }
     var message by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
-    LaunchedEffect(game.pendingImportedFen, game.pendingImportedFenError) {
-        val imported = game.pendingImportedFen ?: return@LaunchedEffect
-        text = imported
-        message = game.pendingImportedFenError?.let { it to true }
-        game.pendingImportedFen = null
-        game.pendingImportedFenError = null
+    KeyedSideEffect(game.pendingImportedFen, game.pendingImportedFenError) {
+        val imported = game.pendingImportedFen
+        if (imported != null) {
+            text = imported
+            message = game.pendingImportedFenError?.let { it to true }
+            game.pendingImportedFen = null
+            game.pendingImportedFenError = null
+        }
     }
 
     // Android 10+ blocks ClipboardManager reads unless the window has input focus.
