@@ -32,33 +32,46 @@ import androidx.compose.ui.unit.sp
 import io.github.subhamtyagi.mini.chess.R
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.MoveNode
+import io.github.subhamtyagi.mini.chess.chess.PgnParser
 
 private sealed class AnalyzerRow {
-    data class CommentBlock(val id: String, val text: String, val isVariation: Boolean) : AnalyzerRow()
-    data class MovesLine(val id: String, val tokens: List<MoveToken>, val isVariation: Boolean) : AnalyzerRow()
+    data class CommentBlock(
+        val id: String,
+        val text: String,
+        val depth: Int,
+        val closingParens: String = ""
+    ) : AnalyzerRow()
+
+    data class MovesLine(
+        val id: String,
+        val tokens: List<MoveToken>,
+        val depth: Int
+    ) : AnalyzerRow()
 }
 
 private data class MoveToken(
     val node: MoveNode?,
-    val label: String
+    val label: String,
+    val pgnEval: String? = null
 )
 
 private fun buildAnnotatedRows(root: MoveNode): List<AnalyzerRow> {
     val rows = mutableListOf<AnalyzerRow>()
-    if (root.comment.isNotBlank()) {
-        rows.add(AnalyzerRow.CommentBlock("root_c", root.comment, isVariation = false))
+    val rootComment = PgnParser.parseCommentAnnotations(root.comment).humanText
+    if (rootComment.isNotBlank()) {
+        rows.add(AnalyzerRow.CommentBlock("root_c", rootComment, depth = 0))
     }
 
     var currentMoves = mutableListOf<MoveToken>()
-    fun flushMoves(isVariation: Boolean, suffix: String) {
+    fun flushMoves(depth: Int, suffix: String) {
         if (currentMoves.isNotEmpty()) {
             val firstId = currentMoves.first().node?.id?.toString() ?: "tok"
-            rows.add(AnalyzerRow.MovesLine("ml_${firstId}_$suffix", currentMoves.toList(), isVariation))
+            rows.add(AnalyzerRow.MovesLine("ml_${firstId}_$suffix", currentMoves.toList(), depth))
             currentMoves = mutableListOf()
         }
     }
 
-    fun closeLastVariation(altId: Int) {
+    fun closeLastVariation(altId: Int, depth: Int) {
         if (currentMoves.isNotEmpty()) {
             val last = currentMoves.removeAt(currentMoves.lastIndex)
             currentMoves.add(last.copy(label = "${last.label})"))
@@ -66,18 +79,27 @@ private fun buildAnnotatedRows(root: MoveNode): List<AnalyzerRow> {
         }
         val lastIdx = rows.lastIndex
         val lastRow = rows.getOrNull(lastIdx)
-        if (lastRow is AnalyzerRow.MovesLine && lastRow.tokens.isNotEmpty()) {
-            val updated = lastRow.tokens.toMutableList()
-            val lastTok = updated.removeAt(updated.lastIndex)
-            updated.add(lastTok.copy(label = "${lastTok.label})"))
-            rows[lastIdx] = lastRow.copy(tokens = updated)
-        } else {
-            currentMoves.add(MoveToken(node = null, label = ")"))
-            flushMoves(isVariation = true, suffix = "close_$altId")
+        when (lastRow) {
+            is AnalyzerRow.MovesLine -> if (lastRow.tokens.isNotEmpty()) {
+                val updated = lastRow.tokens.toMutableList()
+                val lastTok = updated.removeAt(updated.lastIndex)
+                updated.add(lastTok.copy(label = "${lastTok.label})"))
+                rows[lastIdx] = lastRow.copy(tokens = updated)
+            } else {
+                currentMoves.add(MoveToken(node = null, label = ")"))
+                flushMoves(depth = depth, suffix = "close_$altId")
+            }
+            is AnalyzerRow.CommentBlock -> {
+                rows[lastIdx] = lastRow.copy(closingParens = "${lastRow.closingParens})")
+            }
+            null -> {
+                currentMoves.add(MoveToken(node = null, label = ")"))
+                flushMoves(depth = depth, suffix = "close_$altId")
+            }
         }
     }
 
-    fun walkLine(start: MoveNode, forceNumber: Boolean, isVariation: Boolean) {
+    fun walkLine(start: MoveNode, forceNumber: Boolean, depth: Int) {
         var cur = start
         var needNumber = forceNumber
         while (cur.children.isNotEmpty()) {
@@ -87,38 +109,57 @@ private fun buildAnnotatedRows(root: MoveNode): List<AnalyzerRow> {
                 needNumber -> "${main.moveNumber}..."
                 else -> ""
             }
-            currentMoves.add(MoveToken(main, "$prefix${main.san}${main.nagSymbols}"))
+            val parsedMain = PgnParser.parseCommentAnnotations(main.comment)
+            currentMoves.add(
+                MoveToken(
+                    node = main,
+                    label = "$prefix${main.san}${main.nagSymbols}",
+                    pgnEval = parsedMain.evalText
+                )
+            )
 
-            if (main.comment.isNotBlank()) {
-                flushMoves(isVariation, "pre_c_${main.id}")
-                rows.add(AnalyzerRow.CommentBlock("c_${main.id}", main.comment, isVariation))
+            if (parsedMain.humanText.isNotBlank()) {
+                flushMoves(depth, "pre_c_${main.id}")
+                rows.add(AnalyzerRow.CommentBlock("c_${main.id}", parsedMain.humanText, depth))
                 needNumber = true
             } else {
                 needNumber = false
             }
 
             if (cur.children.size > 1) {
-                flushMoves(isVariation, "pre_var_${main.id}")
+                flushMoves(depth, "pre_var_${main.id}")
+                val childDepth = depth + 1
                 for (i in 1 until cur.children.size) {
                     val alt = cur.children[i]
                     val altPrefix = if (alt.isWhiteMove) "${alt.moveNumber}." else "${alt.moveNumber}..."
-                    currentMoves.add(MoveToken(alt, "($altPrefix${alt.san}${alt.nagSymbols}"))
-                    if (alt.comment.isNotBlank()) {
-                        flushMoves(isVariation = true, suffix = "alt_c_${alt.id}")
-                        rows.add(AnalyzerRow.CommentBlock("c_${alt.id}", alt.comment, isVariation = true))
+                    val parsedAlt = PgnParser.parseCommentAnnotations(alt.comment)
+                    currentMoves.add(
+                        MoveToken(
+                            node = alt,
+                            label = "($altPrefix${alt.san}${alt.nagSymbols}",
+                            pgnEval = parsedAlt.evalText
+                        )
+                    )
+                    if (parsedAlt.humanText.isNotBlank()) {
+                        flushMoves(depth = childDepth, suffix = "alt_c_${alt.id}")
+                        rows.add(AnalyzerRow.CommentBlock("c_${alt.id}", parsedAlt.humanText, depth = childDepth))
                     }
-                    walkLine(alt, forceNumber = !alt.isWhiteMove, isVariation = true)
-                    closeLastVariation(alt.id)
-                    flushMoves(isVariation = true, suffix = "end_alt_${alt.id}")
+                    walkLine(
+                        start = alt,
+                        forceNumber = parsedAlt.humanText.isNotBlank() || !alt.isWhiteMove,
+                        depth = childDepth
+                    )
+                    closeLastVariation(alt.id, childDepth)
+                    flushMoves(depth = childDepth, suffix = "end_alt_${alt.id}")
                 }
                 needNumber = true
             }
             cur = main
         }
-        flushMoves(isVariation, "end_${cur.id}")
+        flushMoves(depth, "end_${cur.id}")
     }
 
-    walkLine(root, forceNumber = true, isVariation = false)
+    walkLine(root, forceNumber = true, depth = 0)
     return rows
 }
 
@@ -141,8 +182,11 @@ internal fun AnnotatedMoveListPanel(
         }
     }
 
-    LaunchedEffect(activeRowIndex) {
-        if (activeRowIndex >= 0 && !game.hasTempMoves) {
+    LaunchedEffect(activeRowIndex, currentId, game.hasTempMoves) {
+        if (game.hasTempMoves) return@LaunchedEffect
+        if (game.currentNode.isRoot && rows.isNotEmpty()) {
+            listState.animateScrollToItem(0)
+        } else if (activeRowIndex >= 0) {
             listState.animateScrollToItem(activeRowIndex)
         }
     }
@@ -228,18 +272,20 @@ private fun EmptyMoveListState(
 
 @Composable
 private fun CommentRowView(row: AnalyzerRow.CommentBlock) {
+    val isVariation = row.depth > 0
+    val indentDp = (row.depth.coerceAtMost(4) * 14).dp
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (row.isVariation) 16.dp else 0.dp)
+            .padding(start = indentDp)
             .clip(RoundedCornerShape(6.dp))
             .background(ChipBg.copy(alpha = 0.6f))
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Text(
-            text = row.text,
+            text = if (row.closingParens.isEmpty()) row.text else "${row.text} ${row.closingParens}",
             color = CommentColor,
-            fontSize = if (row.isVariation) 12.sp else 13.sp,
+            fontSize = if (isVariation) 12.sp else 13.sp,
             lineHeight = 18.sp,
             fontStyle = FontStyle.Italic
         )
@@ -253,10 +299,12 @@ private fun MovesLineRowView(
     game: AnalysisGame,
     currentId: Int
 ) {
+    val isVariation = row.depth > 0
+    val indentDp = (row.depth.coerceAtMost(4) * 12).dp
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (row.isVariation) 14.dp else 0.dp),
+            .padding(start = indentDp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -290,10 +338,10 @@ private fun MovesLineRowView(
                     color = when {
                         isActive -> Color.White
                         isAnchor -> AccentCyan
-                        row.isVariation -> TextMuted
+                        isVariation -> TextMuted
                         else -> TextPrimary
                     },
-                    fontSize = if (row.isVariation) 12.sp else 14.sp,
+                    fontSize = if (isVariation) 12.sp else 14.sp,
                     fontWeight = if (isAnchor) FontWeight.Bold else FontWeight.Medium
                 )
                 if (badge != null) {
@@ -302,6 +350,13 @@ private fun MovesLineRowView(
                         color = if (isActive) Color.White else Color(badge.colorArgb),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold
+                    )
+                } else if (token.pgnEval != null) {
+                    Text(
+                        text = token.pgnEval,
+                        color = if (isActive) Color.White.copy(alpha = 0.85f) else TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Normal
                     )
                 }
             }

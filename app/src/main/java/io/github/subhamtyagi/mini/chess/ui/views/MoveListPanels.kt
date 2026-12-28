@@ -46,6 +46,7 @@ import io.github.subhamtyagi.mini.chess.R
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
 import io.github.subhamtyagi.mini.chess.chess.MoveNode
+import io.github.subhamtyagi.mini.chess.chess.PgnParser
 
 private sealed class DisplayToken {
     data class MoveToken(
@@ -461,11 +462,18 @@ private fun formatMaterialAdvantage(advantage: Int): String =
 
 private fun buildMoveTokens(root: MoveNode): List<DisplayToken> {
     val out = mutableListOf<DisplayToken>()
-    if (root.comment.isNotBlank()) {
-        out.add(DisplayToken.TextToken("{${root.comment}}", isVariation = false, isComment = true))
+    val rootDisplay = formatInlineComment(root.comment)
+    if (rootDisplay != null) {
+        out.add(DisplayToken.TextToken("{$rootDisplay}", isVariation = false, isComment = true))
     }
     appendLineTokens(root, forceNumber = true, isVariation = false, out = out)
     return out
+}
+
+private fun formatInlineComment(rawComment: String): String? {
+    if (rawComment.isBlank()) return null
+    val parsed = PgnParser.parseCommentAnnotations(rawComment)
+    return parsed.humanText.ifBlank { parsed.evalText }
 }
 
 private fun appendLineTokens(
@@ -486,8 +494,9 @@ private fun appendLineTokens(
         }
         out.add(DisplayToken.MoveToken(main, "$prefix${main.san}${main.nagSymbols}", isVariation))
 
-        if (main.comment.isNotBlank()) {
-            out.add(DisplayToken.TextToken("{${main.comment}}", isVariation, isComment = true))
+        val mainDisplay = formatInlineComment(main.comment)
+        if (mainDisplay != null) {
+            out.add(DisplayToken.TextToken("{$mainDisplay}", isVariation, isComment = true))
         }
 
         if (cur.children.size > 1) {
@@ -502,15 +511,16 @@ private fun appendLineTokens(
                         isVariation = true
                     )
                 )
-                if (alt.comment.isNotBlank()) {
-                    out.add(DisplayToken.TextToken("{${alt.comment}}", isVariation = true, isComment = true))
+                val altDisplay = formatInlineComment(alt.comment)
+                if (altDisplay != null) {
+                    out.add(DisplayToken.TextToken("{$altDisplay}", isVariation = true, isComment = true))
                 }
-                appendLineTokens(alt, forceNumber = !alt.isWhiteMove, isVariation = true, out = out)
+                appendLineTokens(alt, forceNumber = altDisplay != null || !alt.isWhiteMove, isVariation = true, out = out)
                 out.add(DisplayToken.TextToken(")", isVariation = true))
             }
             needNumber = true
         } else {
-            needNumber = main.comment.isNotBlank() && main.isWhiteMove
+            needNumber = mainDisplay != null && main.isWhiteMove
         }
 
         cur = main

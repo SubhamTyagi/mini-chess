@@ -756,4 +756,255 @@ class ChessRulesTest {
             detectImportFormat("[Event \"Test\"]\n[White \"A\"]\n[Black \"B\"]\n\n1. d4 d5 1/2-1/2")
         )
     }
+
+    @Test
+    fun pgnHandlesNullMovesProperly() {
+        val pgn = "1. e4 -- 2. d4 -- 3. e5 *"
+        val game = AnalysisGame()
+        assertTrue(game.importPgn(pgn).isSuccess)
+        game.goForward() // 1. e4
+        assertEquals("e4", game.activeNode.san)
+        assertNotNull(game.lastMove)
+
+        game.goForward() // 1... --
+        assertEquals("--", game.activeNode.san)
+        assertTrue(game.activeNode.move?.isNullMove == true)
+        assertNull(game.lastMove)
+        assertEquals(PieceColor.WHITE, game.currentPosition.sideToMove)
+        assertNull(game.currentPosition.enPassantSquare)
+        assertEquals(2, game.currentPosition.fullMoveNumber)
+
+        val exported = game.exportPgn()
+        assertTrue(exported.contains("1. e4 --"))
+        val reparsed = PgnParser.parse(exported).getOrThrow()
+        assertEquals("--", reparsed.root.children[0].children[0].san)
+
+        // Null move while in check must be rejected
+        val inCheckPgn = """
+            [SetUp "1"]
+            [FEN "4k3/8/8/8/8/8/4Q3/4K3 b - - 0 1"]
+
+            1... -- *
+        """.trimIndent()
+        assertTrue(PgnParser.parse(inCheckPgn).isFailure)
+    }
+
+    @Test
+    fun pgnParserFixesGluedNagsBomVariationCommentsAndErrors() {
+        // UTF-8 BOM + glued NAGs + % escape line + inline headers + legacy e.p.
+        val pgn = "\uFEFF% generated header comment\n" +
+            "[Event \"Test\"][Site \"Local\"]\n" +
+            "[Result \"*\"]\n\n" +
+            "1. e4\$1 e5\$14 ({Better is} 1... c5\$10) 2. Nf3 Nc6 3. d4 d5 4. e5 d4 5. c4 dxc3 e.p. *"
+        val parsed = PgnParser.parse(pgn).getOrThrow()
+        assertEquals("Test", parsed.headers["Event"])
+        assertEquals("Local", parsed.headers["Site"])
+
+        val e4 = parsed.root.children[0]
+        assertEquals(listOf(1), e4.nags)
+        val e5 = e4.children[0]
+        assertEquals(listOf(14), e5.nags)
+        assertEquals("", e4.comment) // Pre-move variation comment must NOT attach to e4
+
+        val c5 = e4.children[1]
+        assertEquals("Better is", c5.comment)
+        assertEquals(listOf(10), c5.nags)
+        assertEquals("=", c5.nagSymbols)
+
+        // Unmatched parentheses must fail
+        assertTrue(PgnParser.parse("1. e4 (1. d4 *").isFailure)
+        assertTrue(PgnParser.parse("1. e4 ) *").isFailure)
+
+        // Invalid board position in FEN header must fail
+        val badFenPgn = """
+            [SetUp "1"]
+            [FEN "4k3/4K3/8/8/8/8/8/8 w - - 0 1"]
+
+            *
+        """.trimIndent()
+        assertTrue(PgnParser.parse(badFenPgn).isFailure)
+    }
+
+    @Test
+    fun pgnSplitGamesHandlesHeaderlessGamesAndHeaderPunctuation() {
+        val headerless = """
+            1. e4 e5 1-0
+
+            1. d4 d5 0-1
+        """.trimIndent()
+        val entries = PgnParser.splitGames(headerless)
+        assertEquals(2, entries.size)
+        assertEquals("e4", PgnParser.parse(entries[0].rawPgn).getOrThrow().root.children[0].san)
+        assertEquals("d4", PgnParser.parse(entries[1].rawPgn).getOrThrow().root.children[0].san)
+
+        val headerWithSemicolon = """
+            [Event "Semi; Final {A}"]
+            [Result "*"]
+
+            1. e4 e5 *
+        """.trimIndent()
+        val single = PgnParser.splitGames(headerWithSemicolon)
+        assertEquals(1, single.size)
+        assertFalse(single[0].hasComments)
+    }
+
+    @Test
+    fun pgnExportStrSetupCommentSanitizationResultOverrideAndWrapping() {
+        // Check stale Result "*" overridden when game ends in checkmate
+        val scholarsMate = """
+            [Result "*"]
+
+            1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# *
+        """.trimIndent()
+        val game = AnalysisGame()
+        assertTrue(game.importPgn(scholarsMate).isSuccess)
+        game.goToEnd()
+        val exported = game.exportPgn()
+        assertTrue(exported.contains("[Event \"?\"]"))
+        assertTrue(exported.contains("[Site \"?\"]"))
+        assertTrue(exported.contains("[Date \"????.??.??\"]"))
+        assertTrue(exported.contains("[Round \"?\"]"))
+        assertTrue(exported.contains("[White \"?\"]"))
+        assertTrue(exported.contains("[Black \"?\"]"))
+        assertTrue(exported.contains("[Result \"1-0\"]"))
+        assertTrue(exported.trimEnd().endsWith("1-0"))
+
+        // Existing FEN without SetUp gets SetUp "1", and '}' in comment is sanitized
+        val fenPgn = """
+            [FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]
+            [Result "*"]
+
+            1. e4 *
+        """.trimIndent()
+        val fenGame = AnalysisGame()
+        assertTrue(fenGame.importPgn(fenPgn).isSuccess)
+        fenGame.rootNode.children[0].comment = "close } brace"
+        val fenExport = fenGame.exportPgn()
+        assertTrue(fenExport.contains("[SetUp \"1\"]"))
+        val reparsedFen = PgnParser.parse(fenExport).getOrThrow()
+        assertEquals("close ) brace", reparsedFen.root.children[0].comment)
+
+        // Long movetext wraps cleanly
+        val longPgn = "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 " +
+            "8. c3 O-O 9. h3 Nb8 10. d4 Nbd7 11. Nbd2 Bb7 12. Bc2 Re8 13. Nf1 Bf8 14. Ng3 g6 *"
+        val longParsed = PgnParser.parse(longPgn).getOrThrow()
+        val longExport = PgnParser.export(longParsed.root, longParsed.headers)
+        val movetextLines = longExport.substringAfter("\n\n").lines()
+        assertTrue(movetextLines.size > 1)
+        assertTrue(movetextLines.all { it.length <= 80 })
+        assertTrue(PgnParser.parse(longExport).isSuccess)
+    }
+
+    @Test
+    fun sanRejectsIncompletePromotionMixedCastlingAndDuplicateDisambiguation() {
+        val promoPos = ChessPosition.fromFen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1").getOrThrow()
+        assertNull(promoPos.parseSan("e8"))
+        assertNotNull(promoPos.parseSan("e8=Q"))
+
+        val castlePos = ChessPosition.fromFen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").getOrThrow()
+        assertNotNull(castlePos.parseSan("O-O"))
+        assertNotNull(castlePos.parseSan("0-0"))
+        assertNull(castlePos.parseSan("0-O"))
+
+        val knightsPos = ChessPosition.fromFen("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1").getOrThrow()
+        assertNull(knightsPos.parseSan("NNd2"))
+        assertNull(knightsPos.parseSan("Nxxd2"))
+    }
+
+    @Test
+    fun pgnHandlesLichessEvalClockArrowsMultilineBracketsNagsAndQuirks() {
+        val lichessPgn = """
+            ; exported from lichess.org
+            [Event "Rated Blitz
+            Tournament"] ; round 1
+            [Site "https://lichess.org/abcd1234"]
+            [Result "½-½"]
+
+            1. e4 { [%eval 0.25] [%clk 0:03:00]
+            [%cal Gg1f3,Re2e4]
+            % win prob note inside comment
+            Opening move } ... e5 { [%eval 0.22] }
+            2. Nf3 ! Nc6 !! 3. Bb5 ‼ a6 +- 4. Ba4 ± Nf6 = 5. O-O ∞ Be7 N
+            6. Re1 [engine +0.35/20
+            depth 20] b5!+-
+            (6... d6 $0 7. c3 o-o { [%eval #3] })
+            7. Bb3 Z0 8. c3*
+        """.trimIndent()
+
+        val parsed = PgnParser.parse(lichessPgn).getOrThrow()
+        assertEquals("Rated Blitz\nTournament", parsed.headers["Event"])
+
+        val e4 = parsed.root.children[0]
+        assertTrue(e4.comment.contains("% win prob note inside comment"))
+        val e4Ann = PgnParser.parseCommentAnnotations(e4.comment)
+        assertEquals("0.25", e4Ann.evalText)
+        assertEquals("0:03:00", e4Ann.clockText)
+        assertEquals("% win prob note inside comment\nOpening move", e4Ann.humanText)
+
+        val e5 = e4.children[0]
+        val e5Ann = PgnParser.parseCommentAnnotations(e5.comment)
+        assertEquals("0.22", e5Ann.evalText)
+        assertEquals("", e5Ann.humanText)
+
+        val nf3 = e5.children[0]
+        assertEquals(listOf(1), nf3.nags) // standalone "!"
+        val nc6 = nf3.children[0]
+        assertEquals(listOf(3), nc6.nags) // standalone "!!"
+        val bb5 = nc6.children[0]
+        assertEquals(listOf(3), bb5.nags) // standalone "‼"
+        val a6 = bb5.children[0]
+        assertEquals(listOf(18), a6.nags) // standalone "+-"
+        val ba4 = a6.children[0]
+        assertEquals(listOf(16), ba4.nags) // standalone "±"
+        val nf6 = ba4.children[0]
+        assertEquals(listOf(10), nf6.nags) // standalone "="
+        val oo = nf6.children[0]
+        assertEquals(listOf(13), oo.nags) // standalone "∞"
+        val be7 = oo.children[0]
+        assertEquals(listOf(146), be7.nags) // standalone "N"
+
+        // Sideline with lowercase o-o and [$0] check + mainline $0 check
+        val re1 = be7.children[0]
+        assertEquals("engine +0.35/20\ndepth 20", re1.comment)
+        val b5 = re1.children[0]
+        assertEquals(listOf(1, 18), b5.nags)
+
+        val d6Var = re1.children[1]
+        assertTrue(d6Var.nags.isEmpty())
+        val blackCastle = d6Var.children[0].children[0]
+        assertEquals("O-O", blackCastle.san)
+        assertEquals("#3", PgnParser.parseCommentAnnotations(blackCastle.comment).evalText)
+
+        // Null move alias Z0 + glued '*' result token
+        val bb3 = b5.children[0]
+        val nullNode = bb3.children[0]
+        assertEquals("--", nullNode.san)
+        assertTrue(nullNode.move?.isNullMove == true)
+        val c3 = nullNode.children[0]
+        assertEquals("c3", c3.san)
+    }
+
+    @Test
+    fun pgnSplitGamesHandlesHeaderOnlyEmptyGamesAndGluedAsterisk() {
+        val multi = """
+            [Event "Bye Game"]
+            [Result "*"]
+
+            [Event "Short"]
+            [Result "*"]
+
+            1. e4 e5*
+
+            [Event "Third"]
+            [Result "1-0"]
+
+            1. d4 d5 1-0
+        """.trimIndent()
+        val entries = PgnParser.splitGames(multi)
+        assertEquals(3, entries.size)
+        assertEquals("Bye Game", entries[0].headers["Event"])
+        assertEquals("Short", entries[1].headers["Event"])
+        assertEquals("Third", entries[2].headers["Event"])
+        assertEquals("e5", PgnParser.parse(entries[1].rawPgn).getOrThrow().root.children[0].children[0].san)
+    }
 }

@@ -111,6 +111,7 @@ internal object ChessNotation {
     }
 
     fun formatSan(position: ChessPosition, move: Move): String {
+        if (move.isNullMove) return "--"
         val piece = position[move.from] ?: return move.uci
         val sb = StringBuilder()
 
@@ -165,10 +166,13 @@ internal object ChessNotation {
         while (s.isNotEmpty() && (s.last() == '+' || s.last() == '#' || s.last() == '!' || s.last() == '?')) {
             s = s.dropLast(1)
         }
-        val normalized = s.replace('0', 'O')
+        if (s == "--" || s == "Z0" || s == "<>") return if (!position.isInCheck()) Move.NULL else null
+        if (s.endsWith("e.p.", ignoreCase = true) && s.length > 4) {
+            s = s.dropLast(4).trimEnd()
+        }
         val legal = position.legalMoves()
-        if (normalized == "O-O") return legal.firstOrNull { it.isCastleKingSide }
-        if (normalized == "O-O-O") return legal.firstOrNull { it.isCastleQueenSide }
+        if (s.equals("O-O", ignoreCase = true) || s == "0-0") return legal.firstOrNull { it.isCastleKingSide }
+        if (s.equals("O-O-O", ignoreCase = true) || s == "0-0-0") return legal.firstOrNull { it.isCastleQueenSide }
 
         var promotion: PieceType? = null
         val eqIdx = s.indexOf('=')
@@ -193,9 +197,21 @@ internal object ChessNotation {
 
         if (s.length < 2) return null
         val dest = Square.fromAlgebraic(s.takeLast(2)) ?: return null
-        var prefix = s.dropLast(2).replace("x", "")
+        var prefix = s.dropLast(2)
 
-        val pieceType = if (prefix.isNotEmpty() && prefix[0] in charArrayOf('K', 'Q', 'R', 'B', 'N')) {
+        var xCount = 0
+        val cleanPrefix = StringBuilder(prefix.length)
+        for (ch in prefix) {
+            if (ch == 'x') {
+                xCount++
+                if (xCount > 1) return null
+            } else {
+                cleanPrefix.append(ch)
+            }
+        }
+        prefix = cleanPrefix.toString()
+
+        val pieceType = if (prefix.isNotEmpty() && prefix[0] in charArrayOf('K', 'Q', 'R', 'B', 'N', 'P')) {
             val resolved = PieceType.fromChar(prefix[0]) ?: return null
             prefix = prefix.drop(1)
             resolved
@@ -207,8 +223,14 @@ internal object ChessNotation {
         var fromRank: Int? = null
         for (ch in prefix) {
             when (ch) {
-                in 'a'..'h' -> fromFile = ch - 'a'
-                in '1'..'8' -> fromRank = ch - '1'
+                in 'a'..'h' -> {
+                    if (fromFile != null || fromRank != null) return null
+                    fromFile = ch - 'a'
+                }
+                in '1'..'8' -> {
+                    if (fromRank != null) return null
+                    fromRank = ch - '1'
+                }
                 else -> return null
             }
         }
@@ -221,6 +243,6 @@ internal object ChessNotation {
                 (fromRank == null || move.from.rank == fromRank) &&
                 (promotion == null || move.promotion == promotion)
         }
-        return candidates.singleOrNull() ?: candidates.firstOrNull { it.promotion == PieceType.QUEEN }
+        return candidates.singleOrNull()
     }
 }

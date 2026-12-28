@@ -272,8 +272,10 @@ class StockfishController(
         val position = game.currentPosition
         val engineColor = position.sideToMove
         val path = game.currentNode.pathFromRoot()
-        val rootFen = game.rootNode.position.toFen()
-        val movesUci = path.drop(1).mapNotNull { it.move?.uci }
+        val pathMoves = path.drop(1)
+        val hasNullMove = pathMoves.any { it.move?.isNullMove == true }
+        val rootFen = if (hasNullMove) position.toFen() else game.rootNode.position.toFen()
+        val movesUci = if (hasNullMove) emptyList() else pathMoves.mapNotNull { it.move?.uci }
 
         val strengthMode = settings.engineStrengthMode
         val elo = settings.engineElo
@@ -537,15 +539,21 @@ class StockfishController(
                 game.engineState = EngineState.THINKING
 
                 val movesUci = ArrayList<String>(nodes.size)
+                var currentScanRootFen = scanRootFen
                 val seenPositionCounts = mutableMapOf<String, Int>()
                 for ((index, node) in nodes.withIndex()) {
                     if (isPaused || !game.isScanningGame) break
+                    val pos = node.position
                     if (index > 0) {
-                        node.move?.uci?.let { movesUci.add(it) }
+                        val move = node.move
+                        if (move?.isNullMove == true) {
+                            currentScanRootFen = pos.toFen()
+                            movesUci.clear()
+                        } else {
+                            move?.uci?.let { movesUci.add(it) }
+                        }
                     }
                     game.scanProgress = (index + 1) to nodes.size
-
-                    val pos = node.position
                     val posKey = pos.positionKey()
                     val repCount = (seenPositionCounts[posKey] ?: 0) + 1
                     seenPositionCounts[posKey] = repCount
@@ -579,7 +587,7 @@ class StockfishController(
 
                     val result = withContext(Dispatchers.IO) {
                         // Pass full move history so Stockfish evaluates repetitions and 50-move rule correctly.
-                        sf.setPosition(fen = scanRootFen, moves = movesUci)
+                        sf.setPosition(fen = currentScanRootFen, moves = movesUci)
                         sf.search(depth = scanDepth, moveTime = SCAN_MOVE_TIME_MS) { info ->
                             if ((info.multiPV ?: 1) != 1 || info.depth == null) return@search
                             val d = info.depth ?: return@search

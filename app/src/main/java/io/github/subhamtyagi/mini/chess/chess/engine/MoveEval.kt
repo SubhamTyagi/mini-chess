@@ -74,7 +74,7 @@ object MoveEvaluator {
         parentPos: ChessPosition?,
         playedMove: Move?
     ): MoveEvalResult? {
-        if (parentEval == null || currentEval == null || parentPos == null || playedMove == null) {
+        if (parentEval == null || currentEval == null || parentPos == null || playedMove == null || playedMove.isNullMove) {
             return null
         }
         val beforeWhite = parentEval.whiteScoreCp() ?: return null

@@ -182,17 +182,26 @@ data class Move(
     val promotion: PieceType? = null,
     val isEnPassant: Boolean = false,
     val isCastleKingSide: Boolean = false,
-    val isCastleQueenSide: Boolean = false
+    val isCastleQueenSide: Boolean = false,
+    val isNullMove: Boolean = false
 ) {
     val uci: String
-        get() = buildString {
-            append(from.algebraic)
-            append(to.algebraic)
-            if (promotion != null) append(promotion.fenLower)
+        get() = if (isNullMove) {
+            "0000"
+        } else {
+            buildString {
+                append(from.algebraic)
+                append(to.algebraic)
+                if (promotion != null) append(promotion.fenLower)
+            }
         }
 
     fun matches(from: Square, to: Square, promotion: PieceType? = null): Boolean =
-        this.from == from && this.to == to && (promotion == null || this.promotion == promotion)
+        !isNullMove && this.from == from && this.to == to && (promotion == null || this.promotion == promotion)
+
+    companion object {
+        val NULL = Move(Square.A1, Square.A1, isNullMove = true)
+    }
 }
 
 enum class GameStatus(val label: String) {
@@ -287,7 +296,11 @@ class MoveNode(
     fun findChildByMove(move: Move): MoveNode? =
         children.firstOrNull { child ->
             val cm = child.move ?: return@firstOrNull false
-            cm.from == move.from && cm.to == move.to && cm.promotion == move.promotion
+            if (cm.isNullMove || move.isNullMove) {
+                cm.isNullMove && move.isNullMove
+            } else {
+                cm.from == move.from && cm.to == move.to && cm.promotion == move.promotion
+            }
         }
 
     fun pathFromRoot(): List<MoveNode> {
@@ -309,6 +322,26 @@ class MoveNode(
             4 -> "??"
             5 -> "!?"
             6 -> "?!"
+            7 -> "□"
+            10, 11, 12 -> "="
+            13 -> "∞"
+            14 -> "⩲"
+            15 -> "⩱"
+            16 -> "±"
+            17 -> "∓"
+            18 -> "+-"
+            19 -> "-+"
+            22, 23 -> "⨀"
+            32, 33 -> "⟳"
+            36, 37 -> "↑"
+            40, 41 -> "→"
+            44, 45 -> "⯹"
+            132, 133 -> "⇆"
+            138, 139 -> "⨁"
+            140 -> "∆"
+            142 -> "⌓"
+            146 -> "N"
+            220 -> "D"
             else -> null
         }
 
@@ -316,9 +349,33 @@ class MoveNode(
             "!" -> 1
             "?" -> 2
             "!!" -> 3
+            "‼" -> 3
             "??" -> 4
+            "⁇" -> 4
             "!?" -> 5
+            "⁉" -> 5
             "?!" -> 6
+            "⁈" -> 6
+            "□" -> 7
+            "=" -> 10
+            "∞" -> 13
+            "⩲", "+/=" -> 14
+            "⩱", "=/+" -> 15
+            "±", "+/-" -> 16
+            "∓", "-/+" -> 17
+            "+-" -> 18
+            "-+" -> 19
+            "⨀" -> 22
+            "⟳" -> 32
+            "↑" -> 36
+            "→" -> 40
+            "⯹" -> 44
+            "⇆" -> 132
+            "⨁" -> 138
+            "∆" -> 140
+            "⌓" -> 142
+            "N" -> 146
+            "D" -> 220
             else -> null
         }
     }

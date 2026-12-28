@@ -116,7 +116,7 @@ class AnalysisGame {
             (gameMode != GameMode.PLAY_VS_ENGINE || currentPosition.sideToMove == playerColor)
 
     val currentPosition: ChessPosition get() = activeNode.position
-    val lastMove: Move? get() = activeNode.move
+    val lastMove: Move? get() = activeNode.move?.takeUnless { it.isNullMove }
     val canGoBack: Boolean
         get() = if (hasTempMoves) tempIndex >= 0 || currentNode.parent != null else currentNode.parent != null
     val canGoForward: Boolean
@@ -649,7 +649,8 @@ class AnalysisGame {
     }
 
     fun exportPgn(): String {
-        val result = when (gameStatus()) {
+        val status = gameStatus()
+        val result = when (status) {
             GameStatus.CHECKMATE_WHITE, GameStatus.RESIGNED_BLACK -> "1-0"
             GameStatus.CHECKMATE_BLACK, GameStatus.RESIGNED_WHITE -> "0-1"
             GameStatus.STALEMATE,
@@ -658,7 +659,7 @@ class AnalysisGame {
             GameStatus.DRAW_REPETITION -> "1/2-1/2"
             else -> "*"
         }
-        return PgnParser.export(rootNode, headers, result)
+        return PgnParser.export(rootNode, headers, result, overrideResult = status.isGameOver)
     }
 
     // --- Board Editor ---

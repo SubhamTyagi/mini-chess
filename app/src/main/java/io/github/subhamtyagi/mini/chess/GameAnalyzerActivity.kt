@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.GameSessionStore
@@ -26,7 +27,13 @@ import io.github.subhamtyagi.mini.chess.chess.engine.ResourceMonitor
 import io.github.subhamtyagi.mini.chess.chess.engine.StockfishController
 import io.github.subhamtyagi.mini.chess.ui.theme.ChessAnalysisMiniTheme
 import io.github.subhamtyagi.mini.chess.ui.views.GameAnalyzerScreen
+import io.github.subhamtyagi.mini.chess.ui.views.ImportFormat
+import io.github.subhamtyagi.mini.chess.ui.views.detectImportFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class GameAnalyzerActivity : AppCompatActivity() {
     private lateinit var boardSettings: BoardSettings
@@ -42,6 +49,7 @@ class GameAnalyzerActivity : AppCompatActivity() {
     private var loadError by mutableStateOf<String?>(null)
     private var showGamesPicker by mutableStateOf(false)
     private var hasRestoredOrLoaded = false
+    private var loadJob: Job? = null
 
     private val openPgnLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -55,8 +63,12 @@ class GameAnalyzerActivity : AppCompatActivity() {
                 // Provider may not support persistable permissions; still works for current session.
             }
             val displayName = resolveDisplayName(uri) ?: getString(R.string.analyzer_pgn_file)
-            sessionStore.saveAnalyzerUri(uri.toString(), displayName)
-            loadPgnFromUri(uri, labelOverride = displayName, restorePosition = false)
+            loadPgnFromUriAsync(
+                uri = uri,
+                labelOverride = displayName,
+                restorePosition = false,
+                persistUriOnSuccess = true
+            )
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,12 +85,15 @@ class GameAnalyzerActivity : AppCompatActivity() {
         val initialPgn = intent?.getStringExtra(EXTRA_INITIAL_PGN)
         if (!initialPgn.isNullOrBlank()) {
             val label = getString(R.string.analyzer_imported_pgn)
-            sessionStore.saveAnalyzerPgnCopy(initialPgn, label)
-            loadPgnText(initialPgn, label = label, restorePosition = false)
+            loadPgnTextAsync(
+                rawInput = initialPgn,
+                label = label,
+                restorePosition = false,
+                persistCopyOnSuccess = true
+            )
         } else {
-            restoreLastAnalyzerSession()
+            restoreLastAnalyzerSessionAsync()
         }
-        hasRestoredOrLoaded = true
 
         setContent {
             ChessAnalysisMiniTheme(appTheme = boardSettings.appTheme) {
@@ -136,13 +151,18 @@ class GameAnalyzerActivity : AppCompatActivity() {
                         openPgnLauncher.launch(arrayOf("*/*"))
                     },
                     onSelectGame = { entry ->
-                        loadGameEntry(entry, restorePosition = false)
-                        sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName)
+                        if (loadGameEntry(entry, restorePosition = false)) {
+                            sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName)
+                        }
                     },
                     onPastePgn = { pasted ->
                         val label = getString(R.string.analyzer_pasted_pgn)
-                        sessionStore.saveAnalyzerPgnCopy(pasted, label)
-                        loadPgnText(pasted, label = label, restorePosition = false)
+                        loadPgnTextAsync(
+                            rawInput = pasted,
+                            label = label,
+                            restorePosition = false,
+                            persistCopyOnSuccess = true
+                        )
                     },
                     onToggleEngine = {
                         boardSettings.updateEngineEnabled(!boardSettings.engineEnabled)
@@ -210,30 +230,94 @@ class GameAnalyzerActivity : AppCompatActivity() {
         sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName, commit = commit)
     }
 
-    private fun restoreLastAnalyzerSession() {
-        val saved = sessionStore.loadAnalyzerPosition()
-        val uriRaw = saved.uriString
-        if (!uriRaw.isNullOrBlank()) {
-            val loadedFromUri = loadPgnFromUri(
-                uri = uriRaw.toUri(),
-                labelOverride = saved.sourceLabel,
-                restorePosition = true,
-                silent = true
-            )
-            if (loadedFromUri) return
+    private fun normalizeAnalyzerInput(raw: String): String {
+        val trimmed = raw.removePrefix("\uFEFF").trim()
+        return if (detectImportFormat(trimmed) == ImportFormat.FEN) {
+            "[SetUp \"1\"]\n[FEN \"$trimmed\"]\n\n*"
+        } else {
+            raw
         }
-        val copy = sessionStore.loadAnalyzerPgnCopy() ?: return
-        loadPgnText(copy.first, label = copy.second, restorePosition = true)
     }
 
-    private fun loadPgnFromUri(
+    private fun restoreLastAnalyzerSessionAsync() {
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            val saved = sessionStore.loadAnalyzerPosition()
+            val uriRaw = saved.uriString
+            if (!uriRaw.isNullOrBlank()) {
+                val loadedFromUri = loadPgnFromUriSuspend(
+                    uri = uriRaw.toUri(),
+                    labelOverride = saved.sourceLabel,
+                    restorePosition = true,
+                    silent = true,
+                    persistUriOnSuccess = false
+                )
+                if (loadedFromUri) {
+                    hasRestoredOrLoaded = true
+                    return@launch
+                }
+            }
+            val copy = withContext(Dispatchers.IO) { sessionStore.loadAnalyzerPgnCopy() }
+            if (copy != null) {
+                loadPgnTextSuspend(
+                    rawInput = copy.first,
+                    label = copy.second,
+                    restorePosition = true,
+                    persistCopyOnSuccess = false
+                )
+            }
+            hasRestoredOrLoaded = true
+        }
+    }
+
+    private fun loadPgnFromUriAsync(
         uri: Uri,
         labelOverride: String? = null,
         restorePosition: Boolean = false,
-        silent: Boolean = false
+        persistUriOnSuccess: Boolean = false
+    ) {
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            loadPgnFromUriSuspend(
+                uri = uri,
+                labelOverride = labelOverride,
+                restorePosition = restorePosition,
+                silent = false,
+                persistUriOnSuccess = persistUriOnSuccess
+            )
+            hasRestoredOrLoaded = true
+        }
+    }
+
+    private fun loadPgnTextAsync(
+        rawInput: String,
+        label: String,
+        restorePosition: Boolean,
+        persistCopyOnSuccess: Boolean
+    ) {
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
+            loadPgnTextSuspend(
+                rawInput = rawInput,
+                label = label,
+                restorePosition = restorePosition,
+                persistCopyOnSuccess = persistCopyOnSuccess
+            )
+            hasRestoredOrLoaded = true
+        }
+    }
+
+    private suspend fun loadPgnFromUriSuspend(
+        uri: Uri,
+        labelOverride: String? = null,
+        restorePosition: Boolean = false,
+        silent: Boolean = false,
+        persistUriOnSuccess: Boolean = false
     ): Boolean {
         return try {
-            val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            val content = withContext(Dispatchers.IO) {
+                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }
             if (content.isNullOrBlank()) {
                 if (!silent) {
                     loadError = getString(R.string.analyzer_error_empty_file)
@@ -241,7 +325,16 @@ class GameAnalyzerActivity : AppCompatActivity() {
                 return false
             }
             val displayName = labelOverride ?: resolveDisplayName(uri) ?: getString(R.string.analyzer_pgn_file)
-            loadPgnText(content, label = displayName, restorePosition = restorePosition)
+            val loaded = loadPgnTextSuspend(
+                rawInput = content,
+                label = displayName,
+                restorePosition = restorePosition,
+                persistCopyOnSuccess = false
+            )
+            if (loaded && persistUriOnSuccess) {
+                sessionStore.saveAnalyzerUri(uri.toString(), displayName)
+            }
+            loaded
         } catch (e: Exception) {
             if (!silent) {
                 loadError = getString(
@@ -254,47 +347,80 @@ class GameAnalyzerActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadPgnText(rawPgn: String, label: String, restorePosition: Boolean): Boolean {
-        val entries = PgnParser.splitGames(rawPgn)
+    private suspend fun loadPgnTextSuspend(
+        rawInput: String,
+        label: String,
+        restorePosition: Boolean,
+        persistCopyOnSuccess: Boolean
+    ): Boolean {
+        val normalized = normalizeAnalyzerInput(rawInput)
+        val entries = withContext(Dispatchers.IO) {
+            PgnParser.splitGames(normalized)
+        }
         if (entries.isEmpty()) {
             loadError = getString(R.string.analyzer_error_no_valid_games)
             return false
         }
-        pgnGames = entries
-        sourceName = label
-        loadError = null
         val targetIndex = if (restorePosition) {
             sessionStore.loadAnalyzerPosition().gameIndex.coerceIn(0, entries.lastIndex)
         } else {
             0
         }
-        loadGameEntry(entries[targetIndex], restorePosition = restorePosition)
+        val targetEntry = entries[targetIndex]
+        val parsed = withContext(Dispatchers.IO) {
+            PgnParser.parse(targetEntry.rawPgn)
+        }
+        if (parsed.isFailure) {
+            val err = parsed.exceptionOrNull()
+            loadError = getString(
+                R.string.analyzer_error_game_invalid,
+                targetEntry.index + 1,
+                err?.message ?: getString(R.string.import_invalid_pgn)
+            )
+            return false
+        }
+
+        pgnGames = entries
+        sourceName = label
+        loadError = null
+        val loaded = loadGameEntry(targetEntry, restorePosition = restorePosition)
+        if (!loaded) return false
+
         showGamesPicker = false
+        if (persistCopyOnSuccess) {
+            withContext(Dispatchers.IO) {
+                sessionStore.saveAnalyzerPgnCopy(normalized, label)
+            }
+        }
         if (!restorePosition) {
             sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName)
         }
         return true
     }
 
-    private fun loadGameEntry(entry: PgnGameEntry, restorePosition: Boolean) {
+    private fun loadGameEntry(entry: PgnGameEntry, restorePosition: Boolean): Boolean {
         val result = analysisGame.importPgn(entry.rawPgn)
-        result.onSuccess {
-            currentGameIndex = entry.index
-            loadError = null
-            if (restorePosition) {
-                val saved = sessionStore.loadAnalyzerPosition()
-                analysisGame.restoreNodePath(saved.nodePath)
-                analysisGame.restoreTempMoves(saved.tempUciMoves, saved.tempIndex)
-                analysisGame.isFlipped = saved.isFlipped
+        return result.fold(
+            onSuccess = {
+                currentGameIndex = entry.index
+                loadError = null
+                if (restorePosition) {
+                    val saved = sessionStore.loadAnalyzerPosition()
+                    analysisGame.restoreNodePath(saved.nodePath)
+                    analysisGame.restoreTempMoves(saved.tempUciMoves, saved.tempIndex)
+                    analysisGame.isFlipped = saved.isFlipped
+                }
+                true
+            },
+            onFailure = { err ->
+                loadError = getString(
+                    R.string.analyzer_error_game_invalid,
+                    entry.index + 1,
+                    err.message ?: getString(R.string.import_invalid_pgn)
+                )
+                false
             }
-        }.onFailure { err ->
-            currentGameIndex = entry.index
-            loadError = getString(
-                R.string.analyzer_error_game_invalid,
-                entry.index + 1,
-                err.message ?: getString(R.string.import_invalid_pgn)
-            )
-        }
+        )
     }
 
     private fun resolveDisplayName(uri: Uri): String? {

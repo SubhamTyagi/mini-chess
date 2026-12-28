@@ -154,7 +154,20 @@ class ChessPosition private constructor(
         }
     }
 
+    fun applyNullMove(): ChessPosition? {
+        if (isInCheck(sideToMove)) return null
+        return ChessPosition(
+            board = board.copyOf(),
+            sideToMove = sideToMove.opposite,
+            castlingRights = castlingRights,
+            enPassantSquare = null,
+            halfMoveClock = halfMoveClock + 1,
+            fullMoveNumber = if (sideToMove == PieceColor.BLACK) fullMoveNumber + 1 else fullMoveNumber
+        )
+    }
+
     fun applyMove(move: Move): ChessPosition? {
+        if (move.isNullMove) return applyNullMove()
         val matched = legalMoves().firstOrNull {
             it.from == move.from && it.to == move.to && it.promotion == move.promotion
         } ?: return null
