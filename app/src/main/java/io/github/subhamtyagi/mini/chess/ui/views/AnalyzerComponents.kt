@@ -1,7 +1,6 @@
 package io.github.subhamtyagi.mini.chess.ui.views
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,15 +15,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -95,11 +94,6 @@ internal fun AnalyzerEngineBar(
     val lines = game.engineLines
     val topLine = lines.firstOrNull()
     val rawEval = if (topLine != null) EngineHelpers.evalBarFraction(topLine.whiteCp, topLine.whiteMate) else 0.5f
-    val evalFraction by animateFloatAsState(
-        targetValue = rawEval,
-        animationSpec = tween(durationMillis = 250),
-        label = "analyzerEval"
-    )
 
     Column(
         modifier = Modifier
@@ -107,19 +101,7 @@ internal fun AnalyzerEngineBar(
             .background(PanelBg)
     ) {
         if (settings.showEvalBar) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Color(0xFF3A3733))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(evalFraction.coerceIn(0.02f, 0.98f))
-                        .background(Color(0xFFF0F0F0))
-                )
-            }
+            AnimatedEvalBar(rawEvalFraction = rawEval, barHeight = 4.dp, durationMs = 250)
         }
         Row(
             modifier = Modifier
@@ -188,16 +170,17 @@ internal fun AnalyzerEngineBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TempMovesStrip(game: AnalysisGame) {
     val tempMoves = game.tempNodes
     val activeIdx = game.tempIndex
-    val rowState = rememberLazyListState()
+    val scrollState = rememberScrollState()
+    val activeRequester = remember { BringIntoViewRequester() }
 
     LaunchedEffect(activeIdx, tempMoves.size) {
-        val target = if (activeIdx in tempMoves.indices) activeIdx else tempMoves.lastIndex
-        if (target >= 0) {
-            rowState.animateScrollToItem(target)
+        if (activeIdx in tempMoves.indices) {
+            activeRequester.bringIntoView()
         }
     }
 
@@ -222,30 +205,37 @@ internal fun TempMovesStrip(game: AnalysisGame) {
                 .padding(horizontal = 5.dp, vertical = 2.dp)
         )
 
-        LazyRow(
-            state = rowState,
-            modifier = Modifier.weight(1f),
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(scrollState),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(items = tempMoves, key = { _, node -> node.id }) { idx, node ->
-                val isActive = idx == activeIdx
-                val prefix = when {
-                    node.isWhiteMove -> "${node.moveNumber}."
-                    idx == 0 -> "${node.moveNumber}..."
-                    else -> ""
+            tempMoves.forEachIndexed { idx, node ->
+                key(node.id) {
+                    val isActive = idx == activeIdx
+                    val prefix = when {
+                        node.isWhiteMove -> "${node.moveNumber}."
+                        idx == 0 -> "${node.moveNumber}..."
+                        else -> ""
+                    }
+                    Text(
+                        text = "$prefix${node.san}",
+                        color = if (isActive) Color.Black else Color(0xFFFFE0B2),
+                        fontSize = 12.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier
+                            .then(
+                                if (isActive) Modifier.bringIntoViewRequester(activeRequester)
+                                else Modifier
+                            )
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isActive) WarningColor else Color.Transparent)
+                            .clickable { game.jumpToTempMove(idx) }
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
                 }
-                Text(
-                    text = "$prefix${node.san}",
-                    color = if (isActive) Color.Black else Color(0xFFFFE0B2),
-                    fontSize = 12.sp,
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isActive) WarningColor else Color.Transparent)
-                        .clickable { game.jumpToTempMove(idx) }
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                )
             }
         }
 

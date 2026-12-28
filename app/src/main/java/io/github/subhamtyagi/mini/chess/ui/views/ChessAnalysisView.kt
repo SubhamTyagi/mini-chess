@@ -14,7 +14,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,10 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.subhamtyagi.mini.chess.R
@@ -69,21 +71,11 @@ fun ChessAnalysisView(
     onExitFocus: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // Reading treeVersion ensures Compose recomposes when the variation tree mutates.
-    val treeVersion = game.treeVersion
     val isEditing = game.activePanel == OverlayPanel.EDITOR
-    val activePosition = if (isEditing) game.editorPosition else game.currentPosition
-    val captured = remember(game.activeNode, treeVersion) { game.capturedSummary() }
     val showEngineBar = !isEditing && (
         game.gameMode == GameMode.PLAY_VS_ENGINE ||
             (settings.engineEnabled && settings.showEngineLines)
         )
-    val displayedEngineArrow = when {
-        isEditing -> null
-        game.gameMode == GameMode.PLAY_VS_ENGINE -> game.hintArrow
-        settings.engineEnabled && settings.showEngineArrow -> game.engineArrow
-        else -> null
-    }
     val focusActive = settings.fullScreenWindow && isFocusMode && !isEditing && game.activePanel == OverlayPanel.NONE
     var showBoardExport by remember { mutableStateOf(false) }
 
@@ -103,8 +95,6 @@ fun ChessAnalysisView(
                 FocusModeBoardContent(
                     game = game,
                     settings = settings,
-                    activePosition = activePosition,
-                    displayedEngineArrow = displayedEngineArrow,
                     onBoardLongPress = { showBoardExport = true },
                     onExitFocus = onExitFocus
                 )
@@ -112,12 +102,8 @@ fun ChessAnalysisView(
                 StandardAnalysisContent(
                     game = game,
                     settings = settings,
-                    activePosition = activePosition,
                     isEditing = isEditing,
-                    treeVersion = treeVersion,
-                    captured = captured,
                     showEngineBar = showEngineBar,
-                    displayedEngineArrow = displayedEngineArrow,
                     onBoardLongPress = { if (!isEditing) showBoardExport = true },
                     onScanGame = onScanGame
                 )
@@ -185,6 +171,12 @@ fun ChessAnalysisView(
             enter = modalEnterTransition(),
             exit = modalExitTransition()
         ) {
+            val displayedEngineArrow = when {
+                isEditing -> null
+                game.gameMode == GameMode.PLAY_VS_ENGINE -> game.hintArrow
+                settings.engineEnabled && settings.showEngineArrow -> game.engineArrow
+                else -> null
+            }
             BoardExportOverlay(
                 game = game,
                 settings = settings,
@@ -205,35 +197,67 @@ private fun modalExitTransition() =
 private fun FocusModeBoardContent(
     game: AnalysisGame,
     settings: BoardSettings,
-    activePosition: ChessPosition,
-    displayedEngineArrow: BoardArrow?,
     onBoardLongPress: () -> Unit,
     onExitFocus: () -> Unit
 ) {
-    BoxWithConstraints(
+    Layout(
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        val boardSide = minOf(maxWidth, (maxHeight - 56.dp).coerceAtLeast(180.dp))
-        AnalysisBoard(
-            game = game,
-            settings = settings,
-            activePosition = activePosition,
-            isEditing = false,
-            displayedEngineArrow = displayedEngineArrow,
-            boardSide = boardSide,
-            onLongPress = onBoardLongPress
+        content = {
+            AnalysisBoard(
+                game = game,
+                settings = settings,
+                isEditing = false,
+                onLongPress = onBoardLongPress,
+                modifier = Modifier.layoutId("board")
+            )
+
+            FocusModeStatusPill(
+                game = game,
+                onExitFocus = onExitFocus,
+                modifier = Modifier
+                    .layoutId("pill")
+                    .padding(bottom = 10.dp)
+            )
+        }
+    ) { measurables, constraints ->
+        val minBoardPx = 180.dp.roundToPx().coerceAtMost(constraints.maxHeight)
+        val boardSidePx = minOf(
+            constraints.maxWidth,
+            (constraints.maxHeight - 56.dp.roundToPx()).coerceAtLeast(minBoardPx)
+        ).coerceAtMost(constraints.maxHeight).coerceAtLeast(0)
+
+        val boardMeasurable = measurables.first { it.layoutId == "board" }
+        val pillMeasurable = measurables.first { it.layoutId == "pill" }
+        val boardPlaceable = boardMeasurable.measure(Constraints.fixed(boardSidePx, boardSidePx))
+        val pillPlaceable = pillMeasurable.measure(
+            constraints.copy(minWidth = 0, minHeight = 0)
         )
 
-        FocusModeBottomPill(
-            game = game,
-            sideToMove = activePosition.sideToMove,
-            onExitFocus = onExitFocus,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp)
-        )
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            boardPlaceable.place(
+                x = (constraints.maxWidth - boardPlaceable.width) / 2,
+                y = (constraints.maxHeight - boardPlaceable.height) / 2
+            )
+            pillPlaceable.place(
+                x = (constraints.maxWidth - pillPlaceable.width) / 2,
+                y = (constraints.maxHeight - pillPlaceable.height).coerceAtLeast(0)
+            )
+        }
     }
+}
+
+@Composable
+private fun FocusModeStatusPill(
+    game: AnalysisGame,
+    onExitFocus: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FocusModeBottomPill(
+        game = game,
+        sideToMove = game.currentPosition.sideToMove,
+        onExitFocus = onExitFocus,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -271,24 +295,26 @@ private fun FocusModeBottomPill(
                 )
             }
         }
+        val canGoBack = game.canGoBack
+        val canGoForward = game.canGoForward
         Image(
             painter = painterResource(id = R.drawable.ic_nav_prev),
             contentDescription = stringResource(R.string.cd_nav_prev),
-            colorFilter = ColorFilter.tint(if (game.canGoBack) Color(0xFFEEEEEE) else Color(0x55AAAAAA)),
+            colorFilter = ColorFilter.tint(if (canGoBack) Color(0xFFEEEEEE) else Color(0x55AAAAAA)),
             modifier = Modifier
                 .size(34.dp)
                 .clip(RoundedCornerShape(17.dp))
-                .clickable(enabled = game.canGoBack) { game.goBack() }
+                .clickable(enabled = canGoBack) { game.goBack() }
                 .padding(5.dp)
         )
         Image(
             painter = painterResource(id = R.drawable.ic_nav_next),
             contentDescription = stringResource(R.string.cd_nav_next),
-            colorFilter = ColorFilter.tint(if (game.canGoForward) Color(0xFFEEEEEE) else Color(0x55AAAAAA)),
+            colorFilter = ColorFilter.tint(if (canGoForward) Color(0xFFEEEEEE) else Color(0x55AAAAAA)),
             modifier = Modifier
                 .size(34.dp)
                 .clip(RoundedCornerShape(17.dp))
-                .clickable(enabled = game.canGoForward) { game.goForward() }
+                .clickable(enabled = canGoForward) { game.goForward() }
                 .padding(5.dp)
         )
         Box(
@@ -314,124 +340,209 @@ private fun FocusModeBottomPill(
 private fun StandardAnalysisContent(
     game: AnalysisGame,
     settings: BoardSettings,
-    activePosition: ChessPosition,
     isEditing: Boolean,
-    treeVersion: Int,
-    captured: CapturedSummary,
     showEngineBar: Boolean,
-    displayedEngineArrow: BoardArrow?,
     onBoardLongPress: () -> Unit,
     onScanGame: () -> Unit
 ) {
     val isFullScreen = settings.fullScreenWindow
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val engineBarHeight = if (isFullScreen) 34.dp else 24.dp
-        val extraBelowBoard = (if (showEngineBar) engineBarHeight else 0.dp) +
-            when {
-                isEditing -> 132.dp
-                isFullScreen && settings.showMoveList -> 160.dp
-                settings.showMoveList -> 28.dp
-                else -> 0.dp
-            }
-        val boardSide = if (isFullScreen) {
-            minOf(maxWidth, (maxHeight - extraBelowBoard).coerceAtLeast(180.dp))
-        } else {
-            maxWidth
+    val showMoveList = settings.showMoveList
+    val engineBarHeight = if (isFullScreen) 34.dp else 24.dp
+    val extraBelowBoard = (if (showEngineBar) engineBarHeight else 0.dp) +
+        when {
+            isEditing -> 132.dp
+            isFullScreen && showMoveList -> 160.dp
+            showMoveList -> 28.dp
+            else -> 0.dp
         }
-        val centerBoardOnly = isFullScreen && !isEditing && !settings.showMoveList
+    val centerBoardOnly = isFullScreen && !isEditing && !showMoveList
+    val bodyFillsRemaining = isEditing || isFullScreen
 
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = if (centerBoardOnly) Arrangement.Center else Arrangement.Top
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                AnalysisBoard(
-                    game = game,
-                    settings = settings,
-                    activePosition = activePosition,
-                    isEditing = isEditing,
-                    displayedEngineArrow = displayedEngineArrow,
-                    boardSide = boardSide,
-                    onLongPress = onBoardLongPress
-                )
-            }
+    Layout(
+        modifier = Modifier.fillMaxSize(),
+        content = {
+            AnalysisBoard(
+                game = game,
+                settings = settings,
+                isEditing = isEditing,
+                onLongPress = onBoardLongPress,
+                modifier = Modifier.layoutId("board")
+            )
 
             if (showEngineBar) {
                 EngineStrip(
                     game = game,
                     settings = settings,
                     modifier = Modifier
-                        .fillMaxWidth()
                         .height(engineBarHeight)
+                        .layoutId("engine")
                 )
             }
 
             when {
                 isEditing -> BoardEditorPanel(
                     game = game,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                    modifier = Modifier.layoutId("body")
                 )
-                isFullScreen -> {
-                    OpeningAndCaptureStrip(game = game, captured = captured)
-                    val activeEval = remember(game.activeNode, game.nodeEvals) {
-                        game.evalResultFor(game.activeNode)
-                    }
-                    if (activeEval != null && game.activeNode.move != null &&
-                        activeEval.quality != MoveQuality.GOOD
-                    ) {
-                        MoveEvalDetailBanner(
-                            moveSan = game.activeNode.san,
-                            eval = activeEval,
-                            onPlayBest = { uci -> game.playMoveFromUci(uci) }
-                        )
-                    }
-                    if (settings.showMoveList) {
-                        FullScreenMoveListPanel(
-                            game = game,
-                            treeVersion = treeVersion,
-                            materialAdvantage = captured.materialAdvantage,
-                            onScanGame = onScanGame,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                        )
-                    }
-                }
-                settings.showMoveList -> MoveListPanel(
+                isFullScreen -> StandardFullScreenBody(
                     game = game,
-                    treeVersion = treeVersion,
-                    materialAdvantage = captured.materialAdvantage,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp)
+                    settings = settings,
+                    onScanGame = onScanGame,
+                    modifier = Modifier.layoutId("body")
+                )
+                showMoveList -> StandardCompactMoveList(
+                    game = game,
+                    modifier = Modifier.layoutId("body")
                 )
             }
         }
+    ) { measurables, constraints ->
+        val minBoardPx = 180.dp.roundToPx().coerceAtMost(constraints.maxHeight)
+        val boardSidePx = if (isFullScreen) {
+            minOf(
+                constraints.maxWidth,
+                (constraints.maxHeight - extraBelowBoard.roundToPx()).coerceAtLeast(minBoardPx)
+            )
+        } else {
+            minOf(constraints.maxWidth, constraints.maxHeight)
+        }.coerceAtMost(constraints.maxHeight).coerceAtLeast(0)
+
+        var boardMeasurable: Measurable? = null
+        var engineMeasurable: Measurable? = null
+        var bodyMeasurable: Measurable? = null
+        for (m in measurables) {
+            when (m.layoutId) {
+                "board" -> boardMeasurable = m
+                "engine" -> engineMeasurable = m
+                "body" -> bodyMeasurable = m
+            }
+        }
+
+        val boardPlaceable = boardMeasurable?.measure(Constraints.fixed(boardSidePx, boardSidePx))
+        var usedHeight = boardPlaceable?.height ?: 0
+        val enginePlaceable = engineMeasurable?.measure(
+            Constraints.fixed(
+                constraints.maxWidth,
+                engineBarHeight.roundToPx().coerceAtMost((constraints.maxHeight - usedHeight).coerceAtLeast(0))
+            )
+        )
+        usedHeight += enginePlaceable?.height ?: 0
+
+        val remainingHeight = (constraints.maxHeight - usedHeight).coerceAtLeast(0)
+        val bodyPlaceable = bodyMeasurable?.measure(
+            if (bodyFillsRemaining) {
+                Constraints.fixed(constraints.maxWidth, remainingHeight)
+            } else {
+                constraints.copy(
+                    minWidth = constraints.maxWidth,
+                    maxWidth = constraints.maxWidth,
+                    minHeight = 0,
+                    maxHeight = remainingHeight
+                )
+            }
+        )
+        val totalHeight = usedHeight + (bodyPlaceable?.height ?: 0)
+
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            var y = if (centerBoardOnly) ((constraints.maxHeight - totalHeight) / 2).coerceAtLeast(0) else 0
+            if (boardPlaceable != null) {
+                boardPlaceable.place((constraints.maxWidth - boardPlaceable.width) / 2, y)
+                y += boardPlaceable.height
+            }
+            if (enginePlaceable != null) {
+                enginePlaceable.place(0, y)
+                y += enginePlaceable.height
+            }
+            bodyPlaceable?.place(0, y)
+        }
     }
+}
+
+@Composable
+private fun StandardFullScreenBody(
+    game: AnalysisGame,
+    settings: BoardSettings,
+    onScanGame: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val treeVersion = game.treeVersion
+    val captured = remember(game.activeNode, treeVersion) { game.capturedSummary() }
+    Column(modifier = modifier) {
+        OpeningAndCaptureStrip(game = game, captured = captured)
+        StandardMoveEvalBanner(game = game)
+        if (settings.showMoveList) {
+            FullScreenMoveListPanel(
+                game = game,
+                treeVersion = treeVersion,
+                materialAdvantage = captured.materialAdvantage,
+                onScanGame = onScanGame,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StandardMoveEvalBanner(game: AnalysisGame) {
+    val activeNode = game.activeNode
+    val curEval = game.nodeEvals[activeNode.id]
+    val parentEval = activeNode.parent?.let { game.nodeEvals[it.id] }
+    val activeEval = remember(activeNode.id, curEval, parentEval) {
+        game.evalResultFor(activeNode)
+    }
+    if (activeEval != null && activeNode.move != null && activeEval.quality != MoveQuality.GOOD) {
+        MoveEvalDetailBanner(
+            moveSan = activeNode.san,
+            eval = activeEval,
+            onPlayBest = { uci -> game.playMoveFromUci(uci) }
+        )
+    }
+}
+
+@Composable
+private fun StandardCompactMoveList(
+    game: AnalysisGame,
+    modifier: Modifier = Modifier
+) {
+    val treeVersion = game.treeVersion
+    val captured = remember(game.activeNode, treeVersion) { game.capturedSummary() }
+    MoveListPanel(
+        game = game,
+        treeVersion = treeVersion,
+        materialAdvantage = captured.materialAdvantage,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+    )
 }
 
 @Composable
 private fun AnalysisBoard(
     game: AnalysisGame,
     settings: BoardSettings,
-    activePosition: ChessPosition,
     isEditing: Boolean,
-    displayedEngineArrow: BoardArrow?,
-    boardSide: Dp,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val activePosition = if (isEditing) game.editorPosition else game.currentPosition
+    val checkSquare = remember(activePosition, isEditing) {
+        if (isEditing) null else game.checkSquare()
+    }
+    val displayedEngineArrow = when {
+        isEditing -> null
+        game.gameMode == GameMode.PLAY_VS_ENGINE -> game.hintArrow
+        settings.engineEnabled && settings.showEngineArrow -> game.engineArrow
+        else -> null
+    }
     ChessBoardView(
         position = activePosition,
         isFlipped = game.isFlipped,
         selectedSquare = if (isEditing) null else game.selectedSquare,
         legalMoves = if (isEditing) emptyList() else game.legalTargets,
         lastMove = if (isEditing) null else game.lastMove,
-        checkSquare = if (isEditing) null else game.checkSquare(),
+        checkSquare = checkSquare,
         pendingPromotion = game.pendingPromotion,
         isEditorMode = isEditing,
         boardTheme = settings.boardTheme,
@@ -456,6 +567,6 @@ private fun AnalysisBoard(
         onPromotionSelect = game::completePromotion,
         onPromotionCancel = game::cancelPromotion,
         onLongPress = if (isEditing) null else onLongPress,
-        modifier = Modifier.size(boardSide)
+        modifier = modifier
     )
 }

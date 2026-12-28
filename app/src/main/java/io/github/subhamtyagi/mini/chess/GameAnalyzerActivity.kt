@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.GameSessionStore
+import io.github.subhamtyagi.mini.chess.chess.OpeningBook
 import io.github.subhamtyagi.mini.chess.chess.PgnGameEntry
 import io.github.subhamtyagi.mini.chess.chess.PgnParser
 import io.github.subhamtyagi.mini.chess.chess.engine.EngineActivityMode
@@ -28,6 +29,7 @@ import io.github.subhamtyagi.mini.chess.chess.engine.StockfishController
 import io.github.subhamtyagi.mini.chess.ui.theme.ChessAnalysisMiniTheme
 import io.github.subhamtyagi.mini.chess.ui.views.GameAnalyzerScreen
 import io.github.subhamtyagi.mini.chess.ui.views.ImportFormat
+import io.github.subhamtyagi.mini.chess.ui.views.KeyedSideEffect
 import io.github.subhamtyagi.mini.chess.ui.views.detectImportFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +83,9 @@ class GameAnalyzerActivity : AppCompatActivity() {
             resourceMonitor = resourceMonitor,
             targetActivityClass = GameAnalyzerActivity::class.java
         )
+        lifecycleScope.launch(Dispatchers.Default) {
+            OpeningBook.warmUp()
+        }
 
         val initialPgn = intent?.getStringExtra(EXTRA_INITIAL_PGN)
         if (!initialPgn.isNullOrBlank()) {
@@ -97,46 +102,16 @@ class GameAnalyzerActivity : AppCompatActivity() {
 
         setContent {
             ChessAnalysisMiniTheme(appTheme = boardSettings.appTheme) {
-                val node = analysisGame.activeNode
-                val pgnNode = analysisGame.currentNode
-                val version = analysisGame.treeVersion
-                val tempCount = analysisGame.tempNodes.size
-                val tempIdx = analysisGame.tempIndex
-                val flipped = analysisGame.isFlipped
-                val gameIdx = currentGameIndex
-                val engineEnabled = boardSettings.engineEnabled
-                val engineDepth = boardSettings.engineDepth
-                val engineMultiPv = boardSettings.engineMultiPv
-                val engineThreads = boardSettings.engineThreads
-                val engineHashMb = boardSettings.engineHashMb
-                val isScanning = analysisGame.isScanningGame
-
-                LaunchedEffect(engineEnabled, isScanning) {
-                    val mode = when {
-                        isScanning -> EngineActivityMode.SCANNING
-                        engineEnabled -> EngineActivityMode.ANALYZING
-                        else -> EngineActivityMode.NONE
-                    }
-                    engineNotificationController.update(mode)
-                }
-
-                LaunchedEffect(pgnNode, gameIdx, tempCount, tempIdx, flipped) {
-                    if (!hasRestoredOrLoaded || currentGameIndex < 0) return@LaunchedEffect
-                    delay(150L)
-                    sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName)
-                }
-
-                LaunchedEffect(
-                    node,
-                    version,
-                    engineEnabled,
-                    engineDepth,
-                    engineMultiPv,
-                    engineThreads,
-                    engineHashMb
-                ) {
-                    stockfishController.onStateChanged()
-                }
+                AnalyzerSideEffects(
+                    analysisGame = analysisGame,
+                    boardSettings = boardSettings,
+                    stockfishController = stockfishController,
+                    engineNotificationController = engineNotificationController,
+                    sessionStore = sessionStore,
+                    currentGameIndex = currentGameIndex,
+                    sourceName = sourceName,
+                    hasRestoredOrLoaded = hasRestoredOrLoaded
+                )
 
                 GameAnalyzerScreen(
                     game = analysisGame,
@@ -436,5 +411,57 @@ class GameAnalyzerActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_INITIAL_PGN = "EXTRA_INITIAL_PGN"
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun AnalyzerSideEffects(
+    analysisGame: AnalysisGame,
+    boardSettings: BoardSettings,
+    stockfishController: StockfishController,
+    engineNotificationController: EngineNotificationController,
+    sessionStore: GameSessionStore,
+    currentGameIndex: Int,
+    sourceName: String?,
+    hasRestoredOrLoaded: Boolean
+) {
+    val node = analysisGame.activeNode
+    val pgnNode = analysisGame.currentNode
+    val version = analysisGame.treeVersion
+    val tempCount = analysisGame.tempNodes.size
+    val tempIdx = analysisGame.tempIndex
+    val flipped = analysisGame.isFlipped
+    val engineEnabled = boardSettings.engineEnabled
+    val engineDepth = boardSettings.engineDepth
+    val engineMultiPv = boardSettings.engineMultiPv
+    val engineThreads = boardSettings.engineThreads
+    val engineHashMb = boardSettings.engineHashMb
+    val isScanning = analysisGame.isScanningGame
+
+    KeyedSideEffect(engineEnabled, isScanning) {
+        val mode = when {
+            isScanning -> EngineActivityMode.SCANNING
+            engineEnabled -> EngineActivityMode.ANALYZING
+            else -> EngineActivityMode.NONE
+        }
+        engineNotificationController.update(mode)
+    }
+
+    LaunchedEffect(pgnNode, currentGameIndex, tempCount, tempIdx, flipped, hasRestoredOrLoaded) {
+        if (!hasRestoredOrLoaded || currentGameIndex < 0) return@LaunchedEffect
+        delay(150L)
+        sessionStore.saveAnalyzerPosition(currentGameIndex, analysisGame, sourceName)
+    }
+
+    KeyedSideEffect(
+        node,
+        version,
+        engineEnabled,
+        engineDepth,
+        engineMultiPv,
+        engineThreads,
+        engineHashMb
+    ) {
+        stockfishController.onStateChanged()
     }
 }

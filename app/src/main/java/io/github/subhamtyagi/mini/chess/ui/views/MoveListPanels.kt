@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -47,15 +47,43 @@ import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
 import io.github.subhamtyagi.mini.chess.chess.MoveNode
 import io.github.subhamtyagi.mini.chess.chess.PgnParser
+import io.github.subhamtyagi.mini.chess.chess.engine.MoveEvalResult
+import io.github.subhamtyagi.mini.chess.chess.engine.NodeEval
+import io.github.subhamtyagi.mini.chess.ui.theme.LocalAppTheme
+
+private data class MoveListColors(
+    val textPrimary: Color,
+    val textMuted: Color,
+    val comment: Color,
+    val activeMoveBg: Color
+)
+
+@Composable
+private fun rememberMoveListColors(): MoveListColors {
+    val theme = LocalAppTheme.current
+    return remember(theme) {
+        MoveListColors(
+            textPrimary = theme.textPrimary,
+            textMuted = theme.textMuted,
+            comment = theme.comment,
+            activeMoveBg = theme.activeMove
+        )
+    }
+}
 
 private sealed class DisplayToken {
+    abstract val key: String
+
     data class MoveToken(
         val node: MoveNode,
         val label: String,
         val isVariation: Boolean
-    ) : DisplayToken()
+    ) : DisplayToken() {
+        override val key: String get() = "m_${node.id}"
+    }
 
     data class TextToken(
+        override val key: String,
         val text: String,
         val isVariation: Boolean,
         val isComment: Boolean = false
@@ -70,6 +98,8 @@ internal fun MoveListPanel(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val colors = rememberMoveListColors()
+    val onSelectMove = remember(game) { game::jumpToNode }
     val current = game.currentNode
     val canPromote = current.parent?.let { it.children.indexOf(current) > 0 } == true
     val canDelete = !current.isRoot
@@ -100,29 +130,26 @@ internal fun MoveListPanel(
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (tokens.isEmpty()) {
-                item(key = "empty") {
+                item(key = "empty", contentType = -1) {
                     Text(
                         text = stringResource(R.string.moves_placeholder),
-                        color = TextMuted,
+                        color = colors.textMuted,
                         fontSize = 10.sp,
                         maxLines = 1,
                         fontStyle = FontStyle.Italic
                     )
                 }
             } else {
-                itemsIndexed(
+                items(
                     items = tokens,
-                    key = { index, token ->
-                        when (token) {
-                            is DisplayToken.MoveToken -> "m_${token.node.id}_$index"
-                            is DisplayToken.TextToken -> "t_$index"
-                        }
-                    }
-                ) { _, token ->
+                    key = { it.key },
+                    contentType = { token -> if (token is DisplayToken.MoveToken) 0 else 1 }
+                ) { token ->
                     CompactMoveTokenView(
                         token = token,
                         isActive = token is DisplayToken.MoveToken && token.node.id == current.id,
-                        onSelectMove = game::jumpToNode
+                        colors = colors,
+                        onSelectMove = onSelectMove
                     )
                 }
             }
@@ -179,12 +206,13 @@ internal fun MoveListPanel(
 private fun CompactMoveTokenView(
     token: DisplayToken,
     isActive: Boolean,
+    colors: MoveListColors,
     onSelectMove: (MoveNode) -> Unit
 ) {
     when (token) {
         is DisplayToken.TextToken -> Text(
             text = token.text,
-            color = if (token.isComment) CommentColor else TextMuted,
+            color = if (token.isComment) colors.comment else colors.textMuted,
             fontSize = if (token.isVariation) 10.sp else 11.sp,
             maxLines = 1,
             fontStyle = if (token.isComment) FontStyle.Italic else FontStyle.Normal
@@ -193,15 +221,15 @@ private fun CompactMoveTokenView(
             text = token.label,
             color = when {
                 isActive -> Color.White
-                token.isVariation -> TextMuted
-                else -> TextPrimary
+                token.isVariation -> colors.textMuted
+                else -> colors.textPrimary
             },
             fontSize = if (token.isVariation) 10.sp else 11.sp,
             maxLines = 1,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
             modifier = Modifier
                 .clip(RoundedCornerShape(3.dp))
-                .background(if (isActive) ActiveMoveBg else Color.Transparent)
+                .background(if (isActive) colors.activeMoveBg else Color.Transparent)
                 .clickable { onSelectMove(token.node) }
                 .padding(horizontal = 4.dp, vertical = 2.dp)
         )
@@ -221,6 +249,10 @@ internal fun FullScreenMoveListPanel(
     val canPromote = current.parent?.let { it.children.indexOf(current) > 0 } == true
     val canDelete = !current.isRoot
     val status = game.gameStatus()
+    val colors = rememberMoveListColors()
+    val nodeEvals = game.nodeEvals
+    val onSelectMove = remember(game) { game::jumpToNode }
+    val onEvalForNode = remember(game) { game::evalResultFor }
     val tokens = remember(game.rootNode, treeVersion) { buildMoveTokens(game.rootNode) }
     val scrollState = rememberScrollState()
     val activeBringIntoView = remember { BringIntoViewRequester() }
@@ -279,8 +311,11 @@ internal fun FullScreenMoveListPanel(
                 tokens.forEach { token ->
                     FullScreenMoveTokenView(
                         token = token,
-                        game = game,
-                        currentNodeId = current.id,
+                        isActive = token is DisplayToken.MoveToken && token.node.id == current.id,
+                        nodeEvals = nodeEvals,
+                        colors = colors,
+                        onEvalForNode = onEvalForNode,
+                        onSelectMove = onSelectMove,
                         activeBringIntoView = activeBringIntoView
                     )
                 }
@@ -403,22 +438,26 @@ private fun HeaderIconAction(
 @Composable
 private fun FullScreenMoveTokenView(
     token: DisplayToken,
-    game: AnalysisGame,
-    currentNodeId: Int,
+    isActive: Boolean,
+    nodeEvals: Map<Int, NodeEval>,
+    colors: MoveListColors,
+    onEvalForNode: (MoveNode) -> MoveEvalResult?,
+    onSelectMove: (MoveNode) -> Unit,
     activeBringIntoView: BringIntoViewRequester
 ) {
     when (token) {
         is DisplayToken.TextToken -> Text(
             text = token.text,
-            color = if (token.isComment) CommentColor else TextMuted,
+            color = if (token.isComment) colors.comment else colors.textMuted,
             fontSize = if (token.isComment) 12.sp else 13.sp,
             fontStyle = if (token.isComment) FontStyle.Italic else FontStyle.Normal,
             modifier = Modifier.padding(vertical = 3.dp)
         )
         is DisplayToken.MoveToken -> {
-            val isActive = token.node.id == currentNodeId
-            val evalResult = remember(token.node.id, game.nodeEvals) {
-                game.evalResultFor(token.node)
+            val curEval = nodeEvals[token.node.id]
+            val parentEval = token.node.parent?.let { nodeEvals[it.id] }
+            val evalResult = remember(token.node.id, curEval, parentEval) {
+                onEvalForNode(token.node)
             }
             val badge = evalResult?.quality?.takeIf { it.symbol.isNotEmpty() }
             Row(
@@ -430,16 +469,16 @@ private fun FullScreenMoveTokenView(
                         else Modifier
                     )
                     .clip(RoundedCornerShape(4.dp))
-                    .background(if (isActive) ActiveMoveBg else Color.Transparent)
-                    .clickable { game.jumpToNode(token.node) }
+                    .background(if (isActive) colors.activeMoveBg else Color.Transparent)
+                    .clickable { onSelectMove(token.node) }
                     .padding(horizontal = 6.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = token.label,
                     color = when {
                         isActive -> Color.White
-                        token.isVariation -> TextMuted
-                        else -> TextPrimary
+                        token.isVariation -> colors.textMuted
+                        else -> colors.textPrimary
                     },
                     fontSize = if (token.isVariation) 12.sp else 14.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
@@ -464,7 +503,7 @@ private fun buildMoveTokens(root: MoveNode): List<DisplayToken> {
     val out = mutableListOf<DisplayToken>()
     val rootDisplay = formatInlineComment(root.comment)
     if (rootDisplay != null) {
-        out.add(DisplayToken.TextToken("{$rootDisplay}", isVariation = false, isComment = true))
+        out.add(DisplayToken.TextToken("tc_root", "{$rootDisplay}", isVariation = false, isComment = true))
     }
     appendLineTokens(root, forceNumber = true, isVariation = false, out = out)
     return out
@@ -496,13 +535,13 @@ private fun appendLineTokens(
 
         val mainDisplay = formatInlineComment(main.comment)
         if (mainDisplay != null) {
-            out.add(DisplayToken.TextToken("{$mainDisplay}", isVariation, isComment = true))
+            out.add(DisplayToken.TextToken("tc_${main.id}", "{$mainDisplay}", isVariation, isComment = true))
         }
 
         if (cur.children.size > 1) {
             for (i in 1 until cur.children.size) {
                 val alt = cur.children[i]
-                out.add(DisplayToken.TextToken("(", isVariation = true))
+                out.add(DisplayToken.TextToken("tvo_${alt.id}", "(", isVariation = true))
                 val altPrefix = if (alt.isWhiteMove) "${alt.moveNumber}." else "${alt.moveNumber}..."
                 out.add(
                     DisplayToken.MoveToken(
@@ -513,10 +552,10 @@ private fun appendLineTokens(
                 )
                 val altDisplay = formatInlineComment(alt.comment)
                 if (altDisplay != null) {
-                    out.add(DisplayToken.TextToken("{$altDisplay}", isVariation = true, isComment = true))
+                    out.add(DisplayToken.TextToken("tca_${alt.id}", "{$altDisplay}", isVariation = true, isComment = true))
                 }
                 appendLineTokens(alt, forceNumber = altDisplay != null || !alt.isWhiteMove, isVariation = true, out = out)
-                out.add(DisplayToken.TextToken(")", isVariation = true))
+                out.add(DisplayToken.TextToken("tvc_${alt.id}", ")", isVariation = true))
             }
             needNumber = true
         } else {

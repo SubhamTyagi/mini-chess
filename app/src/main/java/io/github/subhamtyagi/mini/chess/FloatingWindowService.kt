@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
@@ -36,6 +37,7 @@ import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
 import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameSessionStore
+import io.github.subhamtyagi.mini.chess.chess.OpeningBook
 import io.github.subhamtyagi.mini.chess.chess.OverlayPanel
 import io.github.subhamtyagi.mini.chess.chess.engine.EngineActivityMode
 import io.github.subhamtyagi.mini.chess.chess.engine.EngineNotificationController
@@ -45,6 +47,7 @@ import io.github.subhamtyagi.mini.chess.chess.engine.StockfishController
 import io.github.subhamtyagi.mini.chess.positionocr.PositionOcrActivity
 import io.github.subhamtyagi.mini.chess.ui.theme.ChessAnalysisMiniTheme
 import io.github.subhamtyagi.mini.chess.ui.views.ChessAnalysisView
+import io.github.subhamtyagi.mini.chess.ui.views.KeyedSideEffect
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_CHROME_HEIGHT_DP
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_ENGINE_BAR_DP
 import io.github.subhamtyagi.mini.chess.utils.FLOATING_MOVE_LIST_DP
@@ -54,7 +57,14 @@ import io.github.subhamtyagi.mini.chess.utils.OverlayLifecycleOwner
 import io.github.subhamtyagi.mini.chess.utils.createLayoutParams
 import io.github.subhamtyagi.mini.chess.utils.dpToPx
 import io.github.subhamtyagi.mini.chess.utils.updateWindowFocusability
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Owns the floating chessboard overlay window, [FloatingBubble], [StockfishController],
@@ -81,6 +91,9 @@ class FloatingWindowService : Service() {
     private var isMinimizeAnimating = false
     private var isOpenAnimating = false
     private var minimizeGeneration = 0
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var sessionRestoreJob: Job? = null
+    private var isInitialSessionRestorePending by mutableStateOf(true)
     private var isFocusMode by mutableStateOf(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -108,7 +121,18 @@ class FloatingWindowService : Service() {
                 )
             }
         )
-        sessionStore.restoreWindowSession(analysisGame)
+        serviceScope.launch(Dispatchers.Default) {
+            OpeningBook.warmUp()
+        }
+        sessionRestoreJob = serviceScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                sessionStore.loadWindowSessionSnapshot()
+            }
+            if (isInitialSessionRestorePending && analysisGame.treeVersion == 0 && snapshot != null) {
+                sessionStore.applyWindowSessionSnapshot(analysisGame, snapshot)
+            }
+            isInitialSessionRestorePending = false
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -163,6 +187,8 @@ class FloatingWindowService : Service() {
     }
 
     private fun importOcrFen(rawFen: String, blackAtBottom: Boolean) {
+        isInitialSessionRestorePending = false
+        sessionRestoreJob?.cancel()
         val fen = rawFen.trim()
         if (fen.isEmpty()) return
 
@@ -318,82 +344,9 @@ class FloatingWindowService : Service() {
     private fun FloatingWindowContent(views: FloatingWindowViews) {
         val appTheme = boardSettings.appTheme
         ChessAnalysisMiniTheme(appTheme = appTheme) {
-            val node = analysisGame.currentNode
-            val version = analysisGame.treeVersion
-            val panel = analysisGame.activePanel
-            val flipped = analysisGame.isFlipped
-            val arrowDrawMode = analysisGame.arrowDrawMode
-            val gameMode = analysisGame.gameMode
-            val engineEnabled = boardSettings.engineEnabled
-            val showEngineLines = boardSettings.showEngineLines
-            val showTurn = boardSettings.showTurnIndicator
-            val showMoveList = boardSettings.showMoveList
-            val fullScreenWindow = boardSettings.fullScreenWindow
-            val windowOpacity = boardSettings.windowOpacity
-            val bubbleOpacity = boardSettings.bubbleOpacity
-            val isScanningGame = analysisGame.isScanningGame
-            val currentGameStatus = analysisGame.gameStatus()
-            val focusActive = fullScreenWindow && isFocusMode
-            val editorSide = analysisGame.editorPosition.sideToMove
+            FloatingWindowSideEffects(views = views, appTheme = appTheme)
 
-            LaunchedEffect(windowOpacity, fullScreenWindow) {
-                if (!isOpenAnimating) {
-                    views.root.alpha = if (fullScreenWindow) 1f else windowOpacity
-                }
-            }
-            LaunchedEffect(bubbleOpacity, appTheme) {
-                floatingBubble.updateAppearance()
-            }
-            LaunchedEffect(gameMode, currentGameStatus.isGameOver, engineEnabled, isScanningGame) {
-                syncEngineNotification()
-            }
-            LaunchedEffect(fullScreenWindow, panel) {
-                if (!fullScreenWindow || panel != OverlayPanel.NONE) {
-                    isFocusMode = false
-                }
-            }
-            LaunchedEffect(fullScreenWindow, focusActive) {
-                views.applyChromeModeLayout(this@FloatingWindowService, fullScreenWindow, focusActive)
-            }
-            LaunchedEffect(node, version, flipped, gameMode, analysisGame.resignedBy) {
-                delay(150L)
-                sessionStore.saveWindowSession(analysisGame)
-            }
-            LaunchedEffect(
-                node, version, panel, gameMode, engineEnabled,
-                boardSettings.engineDepth, boardSettings.engineMultiPv,
-                boardSettings.engineThreads, boardSettings.engineHashMb,
-                boardSettings.engineStrengthMode, boardSettings.engineElo,
-                boardSettings.engineSkillLevel, boardSettings.playTimeControlMode,
-                boardSettings.engineMoveTimeMs, boardSettings.enginePlayDepth,
-                boardSettings.engineClockPresetIndex
-            ) {
-                stockfishController.onStateChanged()
-            }
-            LaunchedEffect(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel) {
-                syncWindowBoundsForState(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel)
-            }
-            LaunchedEffect(appTheme) {
-                views.applyWindowTheme(this@FloatingWindowService, appTheme, analysisGame, boardSettings)
-            }
-            LaunchedEffect(
-                node, version, panel, flipped, arrowDrawMode,
-                gameMode, engineEnabled, showTurn, editorSide, appTheme
-            ) {
-                views.syncControlsAndStatus(
-                    context = this@FloatingWindowService,
-                    analysisGame = analysisGame,
-                    appTheme = appTheme,
-                    panel = panel,
-                    flipped = flipped,
-                    arrowDrawMode = arrowDrawMode,
-                    gameMode = gameMode,
-                    engineEnabled = engineEnabled,
-                    showTurn = showTurn,
-                    fullScreenWindow = fullScreenWindow
-                )
-            }
-
+            val focusActive = boardSettings.fullScreenWindow && isFocusMode
             ChessAnalysisView(
                 game = analysisGame,
                 settings = boardSettings,
@@ -409,6 +362,91 @@ class FloatingWindowService : Service() {
                 resourceMonitor = resourceMonitor,
                 isFocusMode = focusActive,
                 onExitFocus = { isFocusMode = false }
+            )
+        }
+    }
+
+    @Composable
+    private fun FloatingWindowSideEffects(
+        views: FloatingWindowViews,
+        appTheme: io.github.subhamtyagi.mini.chess.chess.AppTheme
+    ) {
+        val node = analysisGame.currentNode
+        val version = analysisGame.treeVersion
+        val panel = analysisGame.activePanel
+        val flipped = analysisGame.isFlipped
+        val arrowDrawMode = analysisGame.arrowDrawMode
+        val gameMode = analysisGame.gameMode
+        val engineEnabled = boardSettings.engineEnabled
+        val showEngineLines = boardSettings.showEngineLines
+        val showTurn = boardSettings.showTurnIndicator
+        val showMoveList = boardSettings.showMoveList
+        val fullScreenWindow = boardSettings.fullScreenWindow
+        val windowOpacity = boardSettings.windowOpacity
+        val bubbleOpacity = boardSettings.bubbleOpacity
+        val isScanningGame = analysisGame.isScanningGame
+        val isGameOver = remember(node, version, analysisGame.resignedBy) {
+            analysisGame.gameStatus().isGameOver
+        }
+        val focusActive = fullScreenWindow && isFocusMode
+        val editorSide = analysisGame.editorPosition.sideToMove
+
+        KeyedSideEffect(windowOpacity, fullScreenWindow) {
+            if (!isOpenAnimating) {
+                views.root.alpha = if (fullScreenWindow) 1f else windowOpacity
+            }
+        }
+        KeyedSideEffect(bubbleOpacity, appTheme) {
+            floatingBubble.updateAppearance()
+        }
+        KeyedSideEffect(gameMode, isGameOver, engineEnabled, isScanningGame) {
+            syncEngineNotification()
+        }
+        KeyedSideEffect(fullScreenWindow, panel) {
+            if (!fullScreenWindow || panel != OverlayPanel.NONE) {
+                isFocusMode = false
+            }
+        }
+        KeyedSideEffect(fullScreenWindow, focusActive) {
+            views.applyChromeModeLayout(this@FloatingWindowService, fullScreenWindow, focusActive)
+        }
+        LaunchedEffect(node, version, flipped, gameMode, analysisGame.resignedBy, isInitialSessionRestorePending) {
+            if (isInitialSessionRestorePending) return@LaunchedEffect
+            delay(150L)
+            sessionStore.saveWindowSession(analysisGame)
+        }
+        KeyedSideEffect(
+            node, version, panel, gameMode, engineEnabled,
+            boardSettings.engineDepth, boardSettings.engineMultiPv,
+            boardSettings.engineThreads, boardSettings.engineHashMb,
+            boardSettings.engineStrengthMode, boardSettings.engineElo,
+            boardSettings.engineSkillLevel, boardSettings.playTimeControlMode,
+            boardSettings.engineMoveTimeMs, boardSettings.enginePlayDepth,
+            boardSettings.engineClockPresetIndex
+        ) {
+            stockfishController.onStateChanged()
+        }
+        KeyedSideEffect(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel) {
+            syncWindowBoundsForState(fullScreenWindow, showMoveList, showEngineLines, engineEnabled, gameMode, panel)
+        }
+        KeyedSideEffect(appTheme) {
+            views.applyWindowTheme(this@FloatingWindowService, appTheme, analysisGame, boardSettings)
+        }
+        KeyedSideEffect(
+            node, version, panel, flipped, arrowDrawMode,
+            gameMode, engineEnabled, showTurn, editorSide, appTheme
+        ) {
+            views.syncControlsAndStatus(
+                context = this@FloatingWindowService,
+                analysisGame = analysisGame,
+                appTheme = appTheme,
+                panel = panel,
+                flipped = flipped,
+                arrowDrawMode = arrowDrawMode,
+                gameMode = gameMode,
+                engineEnabled = engineEnabled,
+                showTurn = showTurn,
+                fullScreenWindow = fullScreenWindow
             )
         }
     }
@@ -808,7 +846,9 @@ class FloatingWindowService : Service() {
     }
 
     private fun detachAndDestroyFloatingView() {
-        sessionStore.saveWindowSession(analysisGame, commit = true)
+        if (!isInitialSessionRestorePending && ::sessionStore.isInitialized) {
+            sessionStore.saveWindowSession(analysisGame, commit = true)
+        }
         val view = floatingView
         val lp = params
         view?.animate()?.cancel()
@@ -916,9 +956,11 @@ class FloatingWindowService : Service() {
     }
 
     override fun onDestroy() {
-        if (::sessionStore.isInitialized) {
+        sessionRestoreJob?.cancel()
+        if (!isInitialSessionRestorePending && ::sessionStore.isInitialized) {
             sessionStore.saveWindowSession(analysisGame, commit = true)
         }
+        serviceScope.cancel()
         closeFloatingWindow()
         super.onDestroy()
     }

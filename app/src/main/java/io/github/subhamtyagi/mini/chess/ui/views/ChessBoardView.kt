@@ -9,26 +9,23 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -37,16 +34,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.subhamtyagi.mini.chess.R
 import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
@@ -63,6 +63,22 @@ import io.github.subhamtyagi.mini.chess.chess.PieceType
 import io.github.subhamtyagi.mini.chess.chess.Square
 import kotlin.math.floor
 import kotlin.math.roundToInt
+
+private val BOARD_SLOT_IDS: Array<Int> = Array(64) { it }
+
+private class BoardAnimTracker {
+    var committedPos: ChessPosition? = null
+    var committedLastMove: Move? = null
+    var committedAnim: PieceMoveAnimation? = null
+    var committedAnimKey: Int = 0
+    var suppressAnimTarget: Square? = null
+}
+
+private data class AnimSnapshot(
+    val anim: PieceMoveAnimation?,
+    val key: Int,
+    val clearSuppress: Boolean
+)
 
 internal fun pointerOffsetToSquare(
     offsetX: Float,
@@ -148,48 +164,53 @@ fun ChessBoardView(
     var arrowDragFrom by remember { mutableStateOf<Square?>(null) }
     var arrowDragTo by remember { mutableStateOf<Square?>(null) }
 
-    var prevPosition by remember { mutableStateOf<ChessPosition?>(null) }
-    var prevLastMove by remember { mutableStateOf<Move?>(null) }
-    var suppressAnimTarget by remember { mutableStateOf<Square?>(null) }
-    var activeAnim by remember { mutableStateOf<PieceMoveAnimation?>(null) }
-    val animProgress = remember { Animatable(1f) }
+    val animTracker = remember { BoardAnimTracker() }
+    var completedAnimKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(position, lastMove, moveAnimation, isEditorMode) {
-        val oldPos = prevPosition
-        val oldLast = prevLastMove
-        prevPosition = position
-        prevLastMove = lastMove
+    val animSnapshot = remember(position, lastMove, moveAnimation, isEditorMode) {
+        val oldPos = animTracker.committedPos
+        val oldLast = animTracker.committedLastMove
+        val samePosition = oldPos != null && oldPos.isSameFenState(position)
+        val draggedTo = animTracker.suppressAnimTarget
 
-        val draggedTo = suppressAnimTarget
-        suppressAnimTarget = null
+        when {
+            isEditorMode || moveAnimation == MoveAnimationType.NONE || oldPos == null ->
+                AnimSnapshot(null, animTracker.committedAnimKey + 1, clearSuppress = !samePosition)
+            samePosition ->
+                AnimSnapshot(animTracker.committedAnim, animTracker.committedAnimKey, clearSuppress = false)
+            draggedTo != null && lastMove?.to == draggedTo ->
+                AnimSnapshot(null, animTracker.committedAnimKey + 1, clearSuppress = true)
+            else -> {
+                val detected = detectPieceMoveAnimation(oldPos, position, oldLast, lastMove, moveAnimation)
+                AnimSnapshot(detected, animTracker.committedAnimKey + 1, clearSuppress = true)
+            }
+        }
+    }
 
-        if (isEditorMode || moveAnimation == MoveAnimationType.NONE || oldPos == null) {
-            activeAnim = null
-            animProgress.snapTo(1f)
+    SideEffect {
+        animTracker.committedPos = position
+        animTracker.committedLastMove = lastMove
+        animTracker.committedAnim = animSnapshot.anim
+        animTracker.committedAnimKey = animSnapshot.key
+        if (animSnapshot.clearSuppress) {
+            animTracker.suppressAnimTarget = null
+        }
+    }
+
+    val currentAnim = animSnapshot.anim
+    val currentAnimKey = animSnapshot.key
+    val activeAnim = if (currentAnim != null && completedAnimKey != currentAnimKey) currentAnim else null
+    val animProgress = remember(currentAnimKey) { Animatable(0f) }
+
+    LaunchedEffect(currentAnimKey, currentAnim) {
+        if (currentAnim == null) {
+            completedAnimKey = currentAnimKey
             return@LaunchedEffect
         }
-        if (oldPos.toFen() == position.toFen()) return@LaunchedEffect
-
-        // Skip re-animating a piece the user just dragged and dropped manually.
-        if (draggedTo != null && lastMove?.to == draggedTo) {
-            activeAnim = null
-            animProgress.snapTo(1f)
-            return@LaunchedEffect
-        }
-
-        val chosen = detectPieceMoveAnimation(oldPos, position, oldLast, lastMove, moveAnimation)
-        if (chosen == null) {
-            activeAnim = null
-            animProgress.snapTo(1f)
-            return@LaunchedEffect
-        }
-
-        activeAnim = chosen
-        animProgress.snapTo(0f)
-        when (chosen.type) {
+        when (currentAnim.type) {
             MoveAnimationType.SLIDE -> animProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = chosen.type.durationMs, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = currentAnim.type.durationMs, easing = FastOutSlowInEasing)
             )
             MoveAnimationType.SPRING -> animProgress.animateTo(
                 targetValue = 1f,
@@ -197,38 +218,53 @@ fun ChessBoardView(
             )
             MoveAnimationType.FADE -> animProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = chosen.type.durationMs)
+                animationSpec = tween(durationMillis = currentAnim.type.durationMs)
             )
             MoveAnimationType.NONE -> Unit
         }
-        activeAnim = null
+        completedAnimKey = currentAnimKey
     }
 
     val legalTargetSet = remember(legalMoves) { legalMoves.map { it.to }.toSet() }
+    val coordPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
+    }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .aspectRatio(1f)
             .clipToBounds()
-    ) {
-        val density = LocalDensity.current
-        val boardSizePx = with(density) { minOf(maxWidth, maxHeight).toPx() }
-        val squareSizePx = boardSizePx / 8f
-        val squareSizeDp = with(density) { squareSizePx.toDp() }
-        val coordPaint = remember {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
-        }
-
-        fun squareToTopLeft(square: Square): Pair<Float, Float> {
-            val col = if (currentFlipped) 7 - square.file else square.file
-            val row = if (currentFlipped) square.rank else 7 - square.rank
-            return (col * squareSizePx) to (row * squareSizePx)
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
+            .drawWithCache {
+                val cellSize = size.width / 8f
+                val checkBrush = if (checkSquare != null) {
+                    createCheckSquareBrush(checkSquare, isFlipped, cellSize)
+                } else {
+                    null
+                }
+                onDrawBehind {
+                    drawBoardSquares(
+                        position = position,
+                        isFlipped = isFlipped,
+                        boardTheme = boardTheme,
+                        lastMove = lastMove,
+                        highlightLastMove = highlightLastMove,
+                        selectedSquare = selectedSquare,
+                        draggingFrom = draggingFrom,
+                        checkSquare = checkSquare,
+                        checkBrush = checkBrush,
+                        showLegalMoves = showLegalMoves,
+                        legalTargetSet = legalTargetSet
+                    )
+                    if (showCoordinates) {
+                        drawBoardCoordinates(
+                            isFlipped = isFlipped,
+                            boardTheme = boardTheme,
+                            coordPaint = coordPaint
+                        )
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                     val dragThresholdPx = maxOf(viewConfiguration.touchSlop, 8.dp.toPx())
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -324,138 +360,164 @@ fun ChessBoardView(
                                 currentOnToggleCircle(startSquare)
                             }
                         } else if (isDragging && endSquare != null && endSquare != startSquare) {
-                            suppressAnimTarget = endSquare
+                            val isLegalDrop = !currentEditorMode &&
+                                currentPosition.legalMovesFrom(startSquare).any { it.to == endSquare }
+                            animTracker.suppressAnimTarget = if (isLegalDrop) endSquare else null
                             currentOnDrop(startSquare, endSquare)
                         } else {
+                            animTracker.suppressAnimTarget = null
                             currentOnTap(startSquare)
                         }
                     }
                 }
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawBoardSquares(
-                    position = position,
-                    isFlipped = isFlipped,
-                    boardTheme = boardTheme,
-                    lastMove = lastMove,
-                    highlightLastMove = highlightLastMove,
-                    selectedSquare = selectedSquare,
-                    draggingFrom = draggingFrom,
-                    checkSquare = checkSquare,
-                    showLegalMoves = showLegalMoves,
-                    legalTargetSet = legalTargetSet
-                )
-                if (showCoordinates) {
-                    drawBoardCoordinates(
-                        isFlipped = isFlipped,
-                        boardTheme = boardTheme,
-                        coordPaint = coordPaint
-                    )
-                }
-            }
+        StaticPiecesLayer(
+            position = position,
+            isFlipped = isFlipped,
+            draggingFrom = draggingFrom,
+            hiddenTo = activeAnim?.to,
+            hiddenRookTo = activeAnim?.rookTo,
+            hiddenRestored = activeAnim?.restoredSquare
+        )
 
-            // Static pieces (skip squares currently dragged or animated)
-            val anim = activeAnim
+        if (activeAnim != null) {
+            AnimatedPiecesOverlay(
+                anim = activeAnim,
+                isFlipped = isFlipped,
+                progressProvider = { animProgress.value }
+            )
+        }
+
+        val activeDragPiece = draggingPiece
+        if (activeDragPiece != null) {
+            DraggedPieceLayer(
+                piece = activeDragPiece,
+                offsetProvider = { dragPointerOffset }
+            )
+        }
+
+        if (circles.isNotEmpty() || arrows.isNotEmpty() || engineArrow != null || isArrowMode) {
+            BoardAnnotationsCanvas(
+                position = position,
+                isFlipped = isFlipped,
+                arrowColorMode = arrowColorMode,
+                engineArrow = engineArrow,
+                arrows = arrows,
+                circles = circles,
+                previewFromProvider = { arrowDragFrom },
+                previewToProvider = { arrowDragTo }
+            )
+        }
+
+        if (pendingPromotion != null) {
+            PromotionPickerOverlay(
+                pendingPromotion = pendingPromotion,
+                onSelect = onPromotionSelect,
+                onCancel = {
+                    animTracker.suppressAnimTarget = null
+                    onPromotionCancel()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StaticPiecesLayer(
+    position: ChessPosition,
+    isFlipped: Boolean,
+    draggingFrom: Square?,
+    hiddenTo: Square?,
+    hiddenRookTo: Square?,
+    hiddenRestored: Square?
+) {
+    Layout(
+        modifier = Modifier.fillMaxSize(),
+        content = {
             for (i in 0 until 64) {
                 val square = Square(i)
                 val piece = position[square] ?: continue
-                if (square == draggingFrom) continue
-                if (anim != null && (square == anim.to || square == anim.rookTo)) continue
-                val (x, y) = squareToTopLeft(square)
-                Image(
-                    painter = painterResource(id = pieceDrawableRes(piece)),
-                    contentDescription = "${piece.color.name} ${piece.type.name} on ${square.algebraic}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(squareSizeDp)
-                        .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                )
+                if (square == draggingFrom || square == hiddenTo || square == hiddenRookTo || square == hiddenRestored) {
+                    continue
+                }
+                key(i) {
+                    val col = if (isFlipped) 7 - square.file else square.file
+                    val row = if (isFlipped) square.rank else 7 - square.rank
+                    Image(
+                        painter = painterResource(id = pieceDrawableRes(piece)),
+                        contentDescription = "${piece.color.name} ${piece.type.name} on ${square.algebraic}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.layoutId(BOARD_SLOT_IDS[(row shl 3) or col])
+                    )
+                }
             }
-
-            if (anim != null) {
-                AnimatedPiecesOverlay(
-                    anim = anim,
-                    rawProgress = animProgress.value,
-                    squareSizeDp = squareSizeDp,
-                    squareToTopLeft = ::squareToTopLeft
-                )
-            }
-
-            val activeDragPiece = draggingPiece
-            if (activeDragPiece != null) {
-                val dragSizePx = squareSizePx * 1.15f
-                val dragSizeDp = with(density) { dragSizePx.toDp() }
-                Image(
-                    painter = painterResource(id = pieceDrawableRes(activeDragPiece)),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(dragSizeDp)
-                        .offset {
-                            IntOffset(
-                                (dragPointerOffset.x - dragSizePx / 2f).roundToInt(),
-                                (dragPointerOffset.y - dragSizePx / 2f).roundToInt()
-                            )
-                        }
-                )
-            }
-
-            val previewFrom = arrowDragFrom
-            val previewTo = arrowDragTo
-            val hasAnnotations = circles.isNotEmpty() || arrows.isNotEmpty() || engineArrow != null ||
-                (previewFrom != null && previewTo != null && previewFrom != previewTo)
-            if (hasAnnotations) {
-                BoardAnnotationsCanvas(
-                    position = position,
-                    isFlipped = isFlipped,
-                    arrowColorMode = arrowColorMode,
-                    engineArrow = engineArrow,
-                    arrows = arrows,
-                    circles = circles,
-                    previewFrom = previewFrom,
-                    previewTo = previewTo
-                )
-            }
-
-            if (pendingPromotion != null) {
-                PromotionPickerOverlay(
-                    pendingPromotion = pendingPromotion,
-                    squareSizeDp = squareSizeDp,
-                    onSelect = onPromotionSelect,
-                    onCancel = onPromotionCancel
-                )
+        }
+    ) { measurables, constraints ->
+        val boardPx = minOf(constraints.maxWidth, constraints.maxHeight)
+        val cellStep = boardPx / 8f
+        val squarePx = cellStep.roundToInt().coerceAtLeast(1)
+        val cellConstraints = Constraints.fixed(squarePx, squarePx)
+        val placeables = arrayOfNulls<Placeable>(measurables.size)
+        val xs = IntArray(measurables.size)
+        val ys = IntArray(measurables.size)
+        for (idx in measurables.indices) {
+            val measurable = measurables[idx]
+            val slot = measurable.layoutId as Int
+            val col = slot and 7
+            val row = slot ushr 3
+            placeables[idx] = measurable.measure(cellConstraints)
+            xs[idx] = (col * cellStep).roundToInt()
+            ys[idx] = (row * cellStep).roundToInt()
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            for (idx in placeables.indices) {
+                placeables[idx]?.place(xs[idx], ys[idx])
             }
         }
     }
 }
 
 @Composable
+private fun DraggedPieceLayer(
+    piece: Piece,
+    offsetProvider: () -> Offset
+) {
+    Image(
+        painter = painterResource(id = pieceDrawableRes(piece)),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .fillMaxSize(0.125f * 1.15f)
+            .graphicsLayer {
+                val ptr = offsetProvider()
+                translationX = ptr.x - size.width / 2f
+                translationY = ptr.y - size.height / 2f
+            }
+    )
+}
+
+@Composable
 private fun PromotionPickerOverlay(
     pendingPromotion: PendingPromotion,
-    squareSizeDp: Dp,
     onSelect: (PieceType) -> Unit,
     onCancel: () -> Unit
 ) {
-    Box(
+    Layout(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x99000000))
             .clickable { onCancel() },
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF2B2926))
-                .border(1.dp, Color(0xFF00B8D4), RoundedCornerShape(10.dp))
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        content = {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF2B2926))
+                    .border(1.dp, Color(0xFF00B8D4), RoundedCornerShape(10.dp))
+            )
             for (type in PieceType.PROMOTION_TYPES) {
                 val promoPiece = Piece(pendingPromotion.color, type)
                 Box(
                     modifier = Modifier
-                        .size(squareSizeDp.coerceIn(36.dp, 56.dp))
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF3E3B37))
                         .clickable { onSelect(type) }
@@ -468,6 +530,27 @@ private fun PromotionPickerOverlay(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+            }
+        }
+    ) { measurables, constraints ->
+        val boardPx = minOf(constraints.maxWidth, constraints.maxHeight)
+        val btnPx = (boardPx / 8f).roundToInt().coerceIn(36.dp.roundToPx(), 56.dp.roundToPx())
+        val gapPx = 8.dp.roundToPx()
+        val padPx = 8.dp.roundToPx()
+        val pieceCount = measurables.size - 1
+        val cardWidth = pieceCount * btnPx + (pieceCount - 1).coerceAtLeast(0) * gapPx + padPx * 2
+        val cardHeight = btnPx + padPx * 2
+        val cardPlaceable = measurables[0].measure(Constraints.fixed(cardWidth, cardHeight))
+        val pieceConstraints = Constraints.fixed(btnPx, btnPx)
+        val piecePlaceables = Array(pieceCount) { i ->
+            measurables[i + 1].measure(pieceConstraints)
+        }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val cardX = (constraints.maxWidth - cardWidth) / 2
+            val cardY = (constraints.maxHeight - cardHeight) / 2
+            cardPlaceable.place(cardX, cardY)
+            for (i in piecePlaceables.indices) {
+                piecePlaceables[i].place(cardX + padPx + i * (btnPx + gapPx), cardY + padPx)
             }
         }
     }

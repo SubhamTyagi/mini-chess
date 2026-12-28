@@ -438,10 +438,22 @@ class ChessPosition private constructor(
 
     /** Canonical position key for threefold repetition detection. */
     fun positionKey(): String {
-        val effectiveEp = enPassantSquare?.takeIf { ep ->
-            legalMoves().any { it.isEnPassant && it.to == ep }
-        }?.algebraic ?: "-"
+        val effectiveEp = enPassantSquare?.takeIf { hasLegalEnPassantCapture(it) }?.algebraic ?: "-"
         return "${placementFen()} ${sideToMove.fenChar} ${castlingRights.toFen()} $effectiveEp"
+    }
+
+    private fun hasLegalEnPassantCapture(ep: Square): Boolean {
+        if (board[ep.index] != null) return false
+        val pawnRank = if (sideToMove == PieceColor.WHITE) ep.rank - 1 else ep.rank + 1
+        if (pawnRank !in 0..7) return false
+        for (df in intArrayOf(-1, 1)) {
+            val f = ep.file + df
+            if (f in 0..7 && isPieceAt(f, pawnRank, sideToMove, PieceType.PAWN)) {
+                val move = Move(Square.of(f, pawnRank), ep, isEnPassant = true)
+                if (!applyMoveUnchecked(move).isInCheck(sideToMove)) return true
+            }
+        }
+        return false
     }
 
     fun placementFen(): String {
@@ -466,6 +478,17 @@ class ChessPosition private constructor(
     fun toFen(): String {
         val ep = enPassantSquare?.algebraic ?: "-"
         return "${placementFen()} ${sideToMove.fenChar} ${castlingRights.toFen()} $ep $halfMoveClock $fullMoveNumber"
+    }
+
+    fun isSameFenState(other: ChessPosition): Boolean {
+        if (this === other) return true
+        if (sideToMove != other.sideToMove ||
+            castlingRights != other.castlingRights ||
+            enPassantSquare != other.enPassantSquare ||
+            halfMoveClock != other.halfMoveClock ||
+            fullMoveNumber != other.fullMoveNumber
+        ) return false
+        return board.contentEquals(other.board)
     }
 
     fun isValidForAnalysis(): String? {

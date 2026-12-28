@@ -96,6 +96,109 @@ enum class AppTheme(
     }
 }
 
+enum class PgnColorPalette(
+    val displayName: String,
+    val surface: Color,
+    val commentBg: Color,
+    val border: Color,
+    val textPrimary: Color,
+    val textMuted: Color,
+    val comment: Color,
+    val activeMoveBg: Color,
+    val activeMoveText: Color,
+    val accent: Color
+) {
+    AUTO(
+        displayName = "Theme",
+        surface = Color(0xFF262421),
+        commentBg = Color(0xFF33312E),
+        border = Color(0xFF3E3B37),
+        textPrimary = Color(0xFFEEEEEE),
+        textMuted = Color(0xFFAAAAAA),
+        comment = Color(0xFF9AC5F4),
+        activeMoveBg = Color(0xFF3692E7),
+        activeMoveText = Color(0xFFFFFFFF),
+        accent = Color(0xFF00B8D4)
+    ),
+    PAPER(
+        displayName = "Paper",
+        surface = Color(0xFFFAF6EE),
+        commentBg = Color(0xFFEDE5D4),
+        border = Color(0xFFD6CCB8),
+        textPrimary = Color(0xFF231F1B),
+        textMuted = Color(0xFF665D53),
+        comment = Color(0xFF1D4ED8),
+        activeMoveBg = Color(0xFF2563EB),
+        activeMoveText = Color(0xFFFFFFFF),
+        accent = Color(0xFF0E7490)
+    ),
+    SEPIA(
+        displayName = "Sepia",
+        surface = Color(0xFFF2E5CE),
+        commentBg = Color(0xFFE4D2B4),
+        border = Color(0xFFCBB693),
+        textPrimary = Color(0xFF2F2216),
+        textMuted = Color(0xFF705B45),
+        comment = Color(0xFF8A4113),
+        activeMoveBg = Color(0xFFB45309),
+        activeMoveText = Color(0xFFFFFFFF),
+        accent = Color(0xFF9A3412)
+    ),
+    SLATE(
+        displayName = "Slate",
+        surface = Color(0xFF18202B),
+        commentBg = Color(0xFF222E3D),
+        border = Color(0xFF334155),
+        textPrimary = Color(0xFFE8EEF5),
+        textMuted = Color(0xFF94A3B8),
+        comment = Color(0xFF7DD3FC),
+        activeMoveBg = Color(0xFF0284C7),
+        activeMoveText = Color(0xFFFFFFFF),
+        accent = Color(0xFF38BDF8)
+    ),
+    FOREST(
+        displayName = "Forest",
+        surface = Color(0xFF132018),
+        commentBg = Color(0xFF1E3225),
+        border = Color(0xFF2F4C3A),
+        textPrimary = Color(0xFFE8F7EE),
+        textMuted = Color(0xFF95B6A1),
+        comment = Color(0xFF86EFAC),
+        activeMoveBg = Color(0xFF2E7D32),
+        activeMoveText = Color(0xFFFFFFFF),
+        accent = Color(0xFF4ADE80)
+    ),
+    AMBER(
+        displayName = "Amber",
+        surface = Color(0xFF1F1813),
+        commentBg = Color(0xFF2E241C),
+        border = Color(0xFF4A392C),
+        textPrimary = Color(0xFFFFF4E4),
+        textMuted = Color(0xFFC5B09B),
+        comment = Color(0xFFFFD180),
+        activeMoveBg = Color(0xFFD97706),
+        activeMoveText = Color(0xFFFFFFFF),
+        accent = Color(0xFFFFB74D)
+    ),
+    CONTRAST(
+        displayName = "Contrast",
+        surface = Color(0xFF0A0A0A),
+        commentBg = Color(0xFF1B1B1B),
+        border = Color(0xFF3A3A3A),
+        textPrimary = Color(0xFFFFFFFF),
+        textMuted = Color(0xFFBDBDBD),
+        comment = Color(0xFFFFE066),
+        activeMoveBg = Color(0xFF00ACC1),
+        activeMoveText = Color(0xFF000000),
+        accent = Color(0xFF00E5FF)
+    );
+
+    companion object {
+        fun fromName(name: String?): PgnColorPalette =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
 enum class MoveAnimationType(val displayName: String, val durationMs: Int) {
     SLIDE("Slide", 170),
     SPRING("Spring", 260),
@@ -270,6 +373,17 @@ class BoardSettings(context: Context? = null) {
     var savedBubbleOnLeft by mutableStateOf(prefs?.getBoolean(KEY_BUBBLE_ON_LEFT, false) ?: false)
         private set
 
+    var pgnFontSizeSp by mutableStateOf(
+        (prefs?.getInt(KEY_PGN_FONT_SIZE, DEFAULT_PGN_FONT_SIZE_SP) ?: DEFAULT_PGN_FONT_SIZE_SP)
+            .coerceIn(MIN_PGN_FONT_SIZE_SP, MAX_PGN_FONT_SIZE_SP)
+    )
+        private set
+
+    var pgnColorPalette by mutableStateOf(
+        PgnColorPalette.fromName(prefs?.getString(KEY_PGN_COLOR_PALETTE, PgnColorPalette.AUTO.name))
+    )
+        private set
+
     fun updateTheme(theme: BoardTheme) {
         boardTheme = theme
         prefs?.edit()?.putString(KEY_THEME, theme.name)?.apply()
@@ -440,6 +554,16 @@ class BoardSettings(context: Context? = null) {
             ?.apply()
     }
 
+    fun updatePgnFontSizeSp(value: Int) {
+        pgnFontSizeSp = value.coerceIn(MIN_PGN_FONT_SIZE_SP, MAX_PGN_FONT_SIZE_SP)
+        prefs?.edit()?.putInt(KEY_PGN_FONT_SIZE, pgnFontSizeSp)?.apply()
+    }
+
+    fun updatePgnColorPalette(palette: PgnColorPalette) {
+        pgnColorPalette = palette
+        prefs?.edit()?.putString(KEY_PGN_COLOR_PALETTE, palette.name)?.apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "mini_chess_settings"
         private const val KEY_THEME = "board_theme"
@@ -474,5 +598,11 @@ class BoardSettings(context: Context? = null) {
         private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
         private const val KEY_BUBBLE_Y = "bubble_y"
         private const val KEY_BUBBLE_ON_LEFT = "bubble_on_left"
+        private const val KEY_PGN_FONT_SIZE = "pgn_font_size_sp"
+        private const val KEY_PGN_COLOR_PALETTE = "pgn_color_palette"
+
+        const val MIN_PGN_FONT_SIZE_SP = 10
+        const val DEFAULT_PGN_FONT_SIZE_SP = 14
+        const val MAX_PGN_FONT_SIZE_SP = 26
     }
 }

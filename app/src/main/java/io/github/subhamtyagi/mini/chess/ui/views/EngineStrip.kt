@@ -1,24 +1,19 @@
 package io.github.subhamtyagi.mini.chess.ui.views
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,37 +39,19 @@ internal fun EngineStrip(
     settings: BoardSettings,
     modifier: Modifier = Modifier
 ) {
-    val topLine = game.engineLines.firstOrNull()
-    val rawEvalFraction = if (game.gameMode == GameMode.ANALYSIS && topLine != null) {
-        EngineHelpers.evalBarFraction(topLine.whiteCp, topLine.whiteMate)
-    } else {
-        0.5f
-    }
-    val evalFraction by animateFloatAsState(
-        targetValue = rawEvalFraction,
-        animationSpec = tween(durationMillis = 260),
-        label = "evalBar"
-    )
-
     Column(
         modifier = modifier
             .clipToBounds()
             .background(Color(0xFF181613))
     ) {
         if (game.gameMode == GameMode.ANALYSIS && settings.showEvalBar) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color(0xFF3A3733))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(evalFraction.coerceIn(0.02f, 0.98f))
-                        .background(Color(0xFFF0F0F0))
-                )
+            val topLine = game.engineLines.firstOrNull()
+            val rawEvalFraction = if (topLine != null) {
+                EngineHelpers.evalBarFraction(topLine.whiteCp, topLine.whiteMate)
+            } else {
+                0.5f
             }
+            AnimatedEvalBar(rawEvalFraction = rawEvalFraction, barHeight = 3.dp, durationMs = 260)
         }
 
         Row(
@@ -97,13 +74,15 @@ internal fun EngineStrip(
 @Composable
 private fun RowScope.PlayVsEngineStatusRow(game: AnalysisGame) {
     val status = game.gameStatus()
-    val isStarting = game.engineState == EngineState.STARTING
+    val engineState = game.engineState
+    val sideToMove = game.currentPosition.sideToMove
+    val isStarting = engineState == EngineState.STARTING
     val isEngineThinking = !status.isGameOver &&
         !game.isUserTurn &&
-        game.engineState != EngineState.ERROR &&
+        engineState != EngineState.ERROR &&
         !isStarting
     val dotCount = rememberThinkingDots(active = isEngineThinking || isStarting)
-    val sideLabel = if (game.currentPosition.sideToMove == PieceColor.WHITE) {
+    val sideLabel = if (sideToMove == PieceColor.WHITE) {
         stringResource(R.string.common_white)
     } else {
         stringResource(R.string.common_black)
@@ -111,13 +90,13 @@ private fun RowScope.PlayVsEngineStatusRow(game: AnalysisGame) {
     val statusText = when {
         status.isGameOver -> status.label
         isStarting -> stringResource(R.string.engine_starting, ".".repeat(dotCount))
-        game.engineState == EngineState.ERROR -> game.engineError ?: stringResource(R.string.engine_error)
+        engineState == EngineState.ERROR -> game.engineError ?: stringResource(R.string.engine_error)
         isEngineThinking -> stringResource(R.string.engine_thinking, sideLabel, ".".repeat(dotCount))
         else -> stringResource(R.string.engine_to_move, sideLabel)
     }
     Text(
         text = statusText,
-        color = if (game.engineState == EngineState.ERROR || status.isGameOver) ErrorColor else AccentCyan,
+        color = if (engineState == EngineState.ERROR || status.isGameOver) ErrorColor else AccentCyan,
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
@@ -129,14 +108,14 @@ private fun RowScope.PlayVsEngineStatusRow(game: AnalysisGame) {
     if (wClock != null && bClock != null) {
         Text(
             text = "W ${EngineHelpers.formatClock(wClock)}",
-            color = if (game.currentPosition.sideToMove == PieceColor.WHITE) Color.White else TextMuted,
+            color = if (sideToMove == PieceColor.WHITE) Color.White else TextMuted,
             fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1
         )
         Text(
             text = "B ${EngineHelpers.formatClock(bClock)}",
-            color = if (game.currentPosition.sideToMove == PieceColor.BLACK) Color.White else TextMuted,
+            color = if (sideToMove == PieceColor.BLACK) Color.White else TextMuted,
             fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1
@@ -146,10 +125,12 @@ private fun RowScope.PlayVsEngineStatusRow(game: AnalysisGame) {
 
 @Composable
 private fun RowScope.AnalysisLinesRow(game: AnalysisGame) {
+    val engineState = game.engineState
     val lines = game.engineLines
     val topLine = lines.firstOrNull()
+    val onPlayMove = remember(game) { game::playMoveFromUci }
     when {
-        game.engineState == EngineState.ERROR -> {
+        engineState == EngineState.ERROR -> {
             Text(
                 text = game.engineError ?: stringResource(R.string.engine_error),
                 color = ErrorColor,
@@ -158,7 +139,7 @@ private fun RowScope.AnalysisLinesRow(game: AnalysisGame) {
                 overflow = TextOverflow.Ellipsis
             )
         }
-        game.engineState == EngineState.STARTING -> {
+        engineState == EngineState.STARTING -> {
             Text(
                 text = stringResource(R.string.engine_starting_full),
                 color = AccentCyan,
@@ -213,7 +194,7 @@ private fun RowScope.AnalysisLinesRow(game: AnalysisGame) {
                         fontSize = 10.sp,
                         maxLines = 1,
                         modifier = Modifier.clickable {
-                            line.bestMoveUci?.let { game.playMoveFromUci(it) }
+                            line.bestMoveUci?.let(onPlayMove)
                         }
                     )
                 }

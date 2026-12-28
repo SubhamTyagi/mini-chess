@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,8 @@ import io.github.subhamtyagi.mini.chess.chess.PieceColor
 import io.github.subhamtyagi.mini.chess.chess.PieceType
 import io.github.subhamtyagi.mini.chess.chess.engine.MoveEvalResult
 import io.github.subhamtyagi.mini.chess.ui.theme.LocalAppTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Compact strip showing the recognized offline ECO opening name on the left and
@@ -56,7 +59,17 @@ fun OpeningAndCaptureStrip(
     modifier: Modifier = Modifier
 ) {
     val theme = LocalAppTheme.current
-    val opening = remember(game.activeNode) { OpeningBook.findOpening(game.activeNode) }
+    val bookReady by produceState(initialValue = OpeningBook.isReady) {
+        if (!value) {
+            withContext(Dispatchers.Default) {
+                OpeningBook.warmUp()
+            }
+            value = true
+        }
+    }
+    val opening = remember(game.activeNode, bookReady) {
+        if (bookReady) OpeningBook.findOpeningIfReady(game.activeNode) else null
+    }
 
     Row(
         modifier = modifier
@@ -109,6 +122,15 @@ fun OpeningAndCaptureStrip(
     }
 }
 
+private fun pieceSortRank(type: PieceType): Int = when (type) {
+    PieceType.QUEEN -> 0
+    PieceType.ROOK -> 1
+    PieceType.BISHOP -> 2
+    PieceType.KNIGHT -> 3
+    PieceType.PAWN -> 4
+    PieceType.KING -> 5
+}
+
 @Composable
 fun CapturedPiecesRow(
     captured: CapturedSummary,
@@ -116,20 +138,11 @@ fun CapturedPiecesRow(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val sortOrder = remember {
-        mapOf(
-            PieceType.QUEEN to 0,
-            PieceType.ROOK to 1,
-            PieceType.BISHOP to 2,
-            PieceType.KNIGHT to 3,
-            PieceType.PAWN to 4
-        )
-    }
     val blackTakenByWhite = remember(captured.whiteCaptured) {
-        captured.whiteCaptured.sortedBy { sortOrder[it] ?: 5 }
+        captured.whiteCaptured.sortedBy(::pieceSortRank)
     }
     val whiteTakenByBlack = remember(captured.blackCaptured) {
-        captured.blackCaptured.sortedBy { sortOrder[it] ?: 5 }
+        captured.blackCaptured.sortedBy(::pieceSortRank)
     }
 
     if (blackTakenByWhite.isEmpty() && whiteTakenByBlack.isEmpty()) return
@@ -318,7 +331,7 @@ fun OpeningExplorerPanel(
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                items(items = explorerMoves, key = { it.uci }) { item ->
+                items(items = explorerMoves, key = { it.uci }, contentType = { 0 }) { item ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

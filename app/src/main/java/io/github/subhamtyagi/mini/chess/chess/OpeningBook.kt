@@ -196,26 +196,57 @@ object OpeningBook {
     private fun line(eco: String, name: String, sanMoves: String): RawLine =
         RawLine(eco, name, sanMoves.split(' ').filter { it.isNotBlank() })
 
-    private val index: BookIndex by lazy { buildIndex() }
+    @Volatile
+    private var cachedIndex: BookIndex? = null
+
+    val isReady: Boolean
+        get() = cachedIndex != null
+
+    fun warmUp() {
+        getOrBuildIndex()
+    }
+
+    private fun getOrBuildIndex(): BookIndex {
+        cachedIndex?.let { return it }
+        synchronized(this) {
+            cachedIndex?.let { return it }
+            val built = buildIndex()
+            cachedIndex = built
+            return built
+        }
+    }
 
     private fun buildIndex(): BookIndex {
         val openingByKey = mutableMapOf<String, OpeningInfo>()
         val lineCountByKey = mutableMapOf<String, Int>()
         val topOpeningByKey = mutableMapOf<String, OpeningInfo>()
+        val startPos = ChessPosition.startingPosition()
+        val startKey = startPos.positionKey()
+        val transitionCache = HashMap<Pair<String, String>, Pair<ChessPosition, String>>(256)
 
         for (raw in RAW_LINES) {
             val info = OpeningInfo(raw.eco, raw.name)
-            var pos = ChessPosition.startingPosition()
-            val visitedKeys = mutableListOf<String>()
+            var pos = startPos
+            var posKey = startKey
+            val visitedKeys = ArrayList<String>(raw.moves.size)
             var valid = true
             for (san in raw.moves) {
-                val move = pos.parseSan(san)
-                if (move == null) {
+                val cacheKey = posKey to san
+                val next = transitionCache[cacheKey] ?: run {
+                    val move = pos.parseSan(san) ?: return@run null
+                    val nextPos = pos.applyMoveUnchecked(move)
+                    val nextKey = nextPos.positionKey()
+                    val pair = nextPos to nextKey
+                    transitionCache[cacheKey] = pair
+                    pair
+                }
+                if (next == null) {
                     valid = false
                     break
                 }
-                pos = pos.applyMoveUnchecked(move)
-                visitedKeys.add(pos.positionKey())
+                pos = next.first
+                posKey = next.second
+                visitedKeys.add(posKey)
             }
             if (!valid || visitedKeys.isEmpty()) continue
 
@@ -232,11 +263,22 @@ object OpeningBook {
     }
 
     /**
+     * Non-blocking lookup that returns the opening only if the book index has already been built.
+     * Avoids blocking the UI thread on cold start before [warmUp] completes.
+     */
+    fun findOpeningIfReady(node: MoveNode): OpeningInfo? {
+        val idx = cachedIndex ?: return null
+        return findOpeningInIndex(idx, node)
+    }
+
+    /**
      * Returns the deepest recognized ECO opening along the path ending at [node],
      * or null if no known opening matches.
      */
-    fun findOpening(node: MoveNode): OpeningInfo? {
-        val idx = index
+    fun findOpening(node: MoveNode): OpeningInfo? =
+        findOpeningInIndex(getOrBuildIndex(), node)
+
+    private fun findOpeningInIndex(idx: BookIndex, node: MoveNode): OpeningInfo? {
         var cur: MoveNode? = node
         while (cur != null) {
             val found = idx.openingByKey[cur.position.positionKey()]
@@ -251,7 +293,7 @@ object OpeningBook {
      * ordered by how many curated book lines pass through the resulting position.
      */
     fun exploreFrom(position: ChessPosition): List<ExplorerMove> {
-        val idx = index
+        val idx = getOrBuildIndex()
         val legal = position.legalMoves()
         val matches = mutableListOf<Triple<Move, Int, OpeningInfo>>()
         for (move in legal) {

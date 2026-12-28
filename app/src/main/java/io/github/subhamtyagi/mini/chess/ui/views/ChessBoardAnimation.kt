@@ -1,31 +1,29 @@
 package io.github.subhamtyagi.mini.chess.ui.views
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.Move
 import io.github.subhamtyagi.mini.chess.chess.MoveAnimationType
 import io.github.subhamtyagi.mini.chess.chess.Piece
 import io.github.subhamtyagi.mini.chess.chess.Square
 import kotlin.math.PI
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal data class PieceMoveAnimation(
     val piece: Piece,
     val from: Square,
     val to: Square,
+    val fadeFromPiece: Piece? = null,
     val capturedPiece: Piece? = null,
     val capturedSquare: Square? = null,
+    val restoredPiece: Piece? = null,
+    val restoredSquare: Square? = null,
     val rookPiece: Piece? = null,
     val rookFrom: Square? = null,
     val rookTo: Square? = null,
@@ -96,6 +94,12 @@ private fun detectBackwardMoveAnimation(
         newPos[oldLastMove.to]?.let { it.color != pieceAtFromNow.color } != false
     if (!isBackwardStep) return null
 
+    val restoredSq = if (oldLastMove.isEnPassant) {
+        Square.of(oldLastMove.to.file, oldLastMove.from.rank)
+    } else {
+        oldLastMove.to
+    }
+    val restored = newPos[restoredSq]?.takeIf { it.color != pieceAtFromNow.color }
     val (rookFrom, rookTo) = when {
         oldLastMove.isCastleKingSide -> Square.of(5, oldLastMove.from.rank) to Square.of(7, oldLastMove.from.rank)
         oldLastMove.isCastleQueenSide -> Square.of(3, oldLastMove.from.rank) to Square.of(0, oldLastMove.from.rank)
@@ -105,6 +109,9 @@ private fun detectBackwardMoveAnimation(
         piece = pieceAtFromNow,
         from = oldLastMove.to,
         to = oldLastMove.from,
+        fadeFromPiece = pieceAtToBefore.takeIf { it != pieceAtFromNow },
+        restoredPiece = restored,
+        restoredSquare = restoredSq.takeIf { restored != null },
         rookPiece = rookTo?.let { newPos[it] },
         rookFrom = rookFrom,
         rookTo = rookTo,
@@ -112,56 +119,120 @@ private fun detectBackwardMoveAnimation(
     )
 }
 
+private fun squareCol(square: Square, isFlipped: Boolean): Int =
+    if (isFlipped) 7 - square.file else square.file
+
+private fun squareRow(square: Square, isFlipped: Boolean): Int =
+    if (isFlipped) square.rank else 7 - square.rank
+
 @Composable
 internal fun AnimatedPiecesOverlay(
     anim: PieceMoveAnimation,
-    rawProgress: Float,
-    squareSizeDp: Dp,
-    squareToTopLeft: (Square) -> Pair<Float, Float>
+    isFlipped: Boolean,
+    progressProvider: () -> Float
 ) {
-    val clampedP = rawProgress.coerceIn(0f, 1f)
     val isFade = anim.type == MoveAnimationType.FADE
 
     if (anim.capturedPiece != null && anim.capturedSquare != null) {
-        val (cx, cy) = squareToTopLeft(anim.capturedSquare)
-        val capAlpha = if (isFade) 1f - clampedP else (1f - clampedP * 1.15f).coerceIn(0f, 1f)
-        if (capAlpha > 0.02f) {
-            AnimatedPieceSprite(anim.capturedPiece, squareSizeDp, cx, cy, Modifier.alpha(capAlpha))
-        }
+        val capCol = squareCol(anim.capturedSquare, isFlipped)
+        val capRow = squareRow(anim.capturedSquare, isFlipped)
+        AnimatedPieceSprite(
+            piece = anim.capturedPiece,
+            modifier = Modifier.graphicsLayer {
+                val clamped = progressProvider().coerceIn(0f, 1f)
+                translationX = capCol * size.width
+                translationY = capRow * size.height
+                alpha = if (isFade) 1f - clamped else (1f - clamped * 1.15f).coerceIn(0f, 1f)
+            }
+        )
+    }
+
+    if (anim.restoredPiece != null && anim.restoredSquare != null) {
+        val resCol = squareCol(anim.restoredSquare, isFlipped)
+        val resRow = squareRow(anim.restoredSquare, isFlipped)
+        AnimatedPieceSprite(
+            piece = anim.restoredPiece,
+            modifier = Modifier.graphicsLayer {
+                val clamped = progressProvider().coerceIn(0f, 1f)
+                translationX = resCol * size.width
+                translationY = resRow * size.height
+                alpha = clamped
+            }
+        )
     }
 
     if (anim.rookPiece != null && anim.rookFrom != null && anim.rookTo != null) {
-        val (rx0, ry0) = squareToTopLeft(anim.rookFrom)
-        val (rx1, ry1) = squareToTopLeft(anim.rookTo)
+        val r0Col = squareCol(anim.rookFrom, isFlipped)
+        val r0Row = squareRow(anim.rookFrom, isFlipped)
+        val r1Col = squareCol(anim.rookTo, isFlipped)
+        val r1Row = squareRow(anim.rookTo, isFlipped)
         if (isFade) {
-            AnimatedPieceSprite(anim.rookPiece, squareSizeDp, rx1, ry1, Modifier.alpha(clampedP))
+            AnimatedPieceSprite(
+                piece = anim.rookPiece,
+                modifier = Modifier.graphicsLayer {
+                    val clamped = progressProvider().coerceIn(0f, 1f)
+                    translationX = r0Col * size.width
+                    translationY = r0Row * size.height
+                    alpha = 1f - clamped
+                }
+            )
+            AnimatedPieceSprite(
+                piece = anim.rookPiece,
+                modifier = Modifier.graphicsLayer {
+                    val clamped = progressProvider().coerceIn(0f, 1f)
+                    translationX = r1Col * size.width
+                    translationY = r1Row * size.height
+                    alpha = clamped
+                }
+            )
         } else {
             AnimatedPieceSprite(
                 piece = anim.rookPiece,
-                squareSizeDp = squareSizeDp,
-                x = rx0 + (rx1 - rx0) * rawProgress,
-                y = ry0 + (ry1 - ry0) * rawProgress
+                modifier = Modifier.graphicsLayer {
+                    val p = progressProvider()
+                    translationX = (r0Col + (r1Col - r0Col) * p) * size.width
+                    translationY = (r0Row + (r1Row - r0Row) * p) * size.height
+                }
             )
         }
     }
 
-    val (fx, fy) = squareToTopLeft(anim.from)
-    val (tx, ty) = squareToTopLeft(anim.to)
+    val fromCol = squareCol(anim.from, isFlipped)
+    val fromRow = squareRow(anim.from, isFlipped)
+    val toCol = squareCol(anim.to, isFlipped)
+    val toRow = squareRow(anim.to, isFlipped)
     if (isFade) {
-        AnimatedPieceSprite(anim.piece, squareSizeDp, fx, fy, Modifier.alpha(1f - clampedP))
-        AnimatedPieceSprite(anim.piece, squareSizeDp, tx, ty, Modifier.alpha(clampedP))
-    } else {
-        val liftScale = if (anim.type == MoveAnimationType.SPRING) {
-            1f + 0.12f * sin(clampedP * PI).toFloat()
-        } else {
-            1f
-        }
+        AnimatedPieceSprite(
+            piece = anim.fadeFromPiece ?: anim.piece,
+            modifier = Modifier.graphicsLayer {
+                val clamped = progressProvider().coerceIn(0f, 1f)
+                translationX = fromCol * size.width
+                translationY = fromRow * size.height
+                alpha = 1f - clamped
+            }
+        )
         AnimatedPieceSprite(
             piece = anim.piece,
-            squareSizeDp = squareSizeDp,
-            x = fx + (tx - fx) * rawProgress,
-            y = fy + (ty - fy) * rawProgress,
-            extraModifier = Modifier.graphicsLayer {
+            modifier = Modifier.graphicsLayer {
+                val clamped = progressProvider().coerceIn(0f, 1f)
+                translationX = toCol * size.width
+                translationY = toRow * size.height
+                alpha = clamped
+            }
+        )
+    } else {
+        AnimatedPieceSprite(
+            piece = anim.piece,
+            modifier = Modifier.graphicsLayer {
+                val p = progressProvider()
+                val clamped = p.coerceIn(0f, 1f)
+                val liftScale = if (anim.type == MoveAnimationType.SPRING) {
+                    1f + 0.12f * sin(clamped * PI).toFloat()
+                } else {
+                    1f
+                }
+                translationX = (fromCol + (toCol - fromCol) * p) * size.width
+                translationY = (fromRow + (toRow - fromRow) * p) * size.height
                 scaleX = liftScale
                 scaleY = liftScale
             }
@@ -172,18 +243,14 @@ internal fun AnimatedPiecesOverlay(
 @Composable
 private fun AnimatedPieceSprite(
     piece: Piece,
-    squareSizeDp: Dp,
-    x: Float,
-    y: Float,
-    extraModifier: Modifier = Modifier
+    modifier: Modifier = Modifier
 ) {
     Image(
         painter = painterResource(id = pieceDrawableRes(piece)),
         contentDescription = null,
         contentScale = ContentScale.Fit,
         modifier = Modifier
-            .size(squareSizeDp)
-            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-            .then(extraModifier)
+            .fillMaxSize(0.125f)
+            .then(modifier)
     )
 }

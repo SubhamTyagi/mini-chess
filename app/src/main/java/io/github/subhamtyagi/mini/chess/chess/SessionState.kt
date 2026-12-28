@@ -44,6 +44,17 @@ object MoveTreePaths {
     }
 }
 
+data class WindowSessionSnapshot(
+    val parsedPgn: ParsedPgnGame,
+    val nodePath: List<Int>,
+    val mode: GameMode,
+    val playerColor: PieceColor,
+    val resignedBy: PieceColor?,
+    val whiteClock: Long?,
+    val blackClock: Long?,
+    val isFlipped: Boolean
+)
+
 data class AnalyzerSavedPosition(
     val uriString: String?,
     val gameIndex: Int,
@@ -85,15 +96,14 @@ class GameSessionStore(context: Context) {
         if (commit) editor.commit() else editor.apply()
     }
 
-    fun restoreWindowSession(game: AnalysisGame): Boolean {
-        if (!prefs.getBoolean(KEY_WIN_HAS_STATE, false)) return false
-        val pgn = prefs.getString(KEY_WIN_PGN, null)?.takeIf { it.isNotBlank() } ?: return false
-        val result = game.importPgn(pgn)
-        if (result.isFailure) return false
-
+    /**
+     * Reads and parses the saved window session PGN. Safe to call off the main thread.
+     */
+    fun loadWindowSessionSnapshot(): WindowSessionSnapshot? {
+        if (!prefs.getBoolean(KEY_WIN_HAS_STATE, false)) return null
+        val pgn = prefs.getString(KEY_WIN_PGN, null)?.takeIf { it.isNotBlank() } ?: return null
+        val parsed = PgnParser.parse(pgn).getOrNull() ?: return null
         val path = MoveTreePaths.decodePath(prefs.getString(KEY_WIN_PATH, null))
-        game.restoreNodePath(path)
-
         val mode = when (prefs.getString(KEY_WIN_MODE, null)) {
             GameMode.PLAY_VS_ENGINE.name -> GameMode.PLAY_VS_ENGINE
             else -> GameMode.ANALYSIS
@@ -109,8 +119,35 @@ class GameSessionStore(context: Context) {
         }
         val whiteClock = if (prefs.contains(KEY_WIN_WHITE_CLOCK)) prefs.getLong(KEY_WIN_WHITE_CLOCK, 0L) else null
         val blackClock = if (prefs.contains(KEY_WIN_BLACK_CLOCK)) prefs.getLong(KEY_WIN_BLACK_CLOCK, 0L) else null
-        game.restorePlayState(mode, playerColor, resignedBy, whiteClock, blackClock)
-        game.isFlipped = prefs.getBoolean(KEY_WIN_FLIPPED, false)
+        val isFlipped = prefs.getBoolean(KEY_WIN_FLIPPED, false)
+        return WindowSessionSnapshot(
+            parsedPgn = parsed,
+            nodePath = path,
+            mode = mode,
+            playerColor = playerColor,
+            resignedBy = resignedBy,
+            whiteClock = whiteClock,
+            blackClock = blackClock,
+            isFlipped = isFlipped
+        )
+    }
+
+    fun applyWindowSessionSnapshot(game: AnalysisGame, snapshot: WindowSessionSnapshot) {
+        game.applyParsedPgn(snapshot.parsedPgn)
+        game.restoreNodePath(snapshot.nodePath)
+        game.restorePlayState(
+            snapshot.mode,
+            snapshot.playerColor,
+            snapshot.resignedBy,
+            snapshot.whiteClock,
+            snapshot.blackClock
+        )
+        game.isFlipped = snapshot.isFlipped
+    }
+
+    fun restoreWindowSession(game: AnalysisGame): Boolean {
+        val snapshot = loadWindowSessionSnapshot() ?: return false
+        applyWindowSessionSnapshot(game, snapshot)
         return true
     }
 

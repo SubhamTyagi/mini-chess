@@ -585,14 +585,18 @@ class AnalysisGame {
         return Result.success(Unit)
     }
 
-    fun importPgn(pgn: String): Result<Unit> {
-        val parsed = PgnParser.parse(pgn).getOrElse { return Result.failure(it) }
+    fun applyParsedPgn(parsed: ParsedPgnGame) {
         replaceGameTree(
             newRoot = parsed.root,
             newHeaders = parsed.headers,
             newNextNodeId = parsed.nextNodeId,
             newMode = GameMode.ANALYSIS
         )
+    }
+
+    fun importPgn(pgn: String): Result<Unit> {
+        val parsed = PgnParser.parse(pgn).getOrElse { return Result.failure(it) }
+        applyParsedPgn(parsed)
         return Result.success(Unit)
     }
 

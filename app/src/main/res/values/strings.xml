@@ -212,6 +212,14 @@
     <string name="analyzer_toast_read_failed">Could not read PGN file</string>
     <string name="analyzer_error_no_valid_games">No valid PGN games found.</string>
     <string name="analyzer_error_game_invalid">Game %1$d: %2$s</string>
+    <string name="analyzer_pgn_style_cd">PGN font size and colors</string>
+    <string name="analyzer_pgn_style_title">PGN Appearance</string>
+    <string name="analyzer_pgn_font_size">Font Size</string>
+    <string name="analyzer_pgn_palette">PGN Colors</string>
+    <string name="analyzer_app_theme">Screen Theme</string>
+    <string name="analyzer_pgn_reset">Reset</string>
+    <string name="analyzer_font_decrease_cd">Decrease PGN font size</string>
+    <string name="analyzer_font_increase_cd">Increase PGN font size</string>
 
     <!-- Screen Capture & Crop -->
     <string name="screen_capture_channel_name">Screen Capture</string>

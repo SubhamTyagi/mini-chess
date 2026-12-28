@@ -1,13 +1,17 @@
 package io.github.subhamtyagi.mini.chess
 
 import io.github.subhamtyagi.mini.chess.chess.AnalysisGame
+import io.github.subhamtyagi.mini.chess.chess.AppTheme
 import io.github.subhamtyagi.mini.chess.chess.ArrowColor
 import io.github.subhamtyagi.mini.chess.chess.ArrowColorMode
 import io.github.subhamtyagi.mini.chess.chess.ArrowDrawMode
+import io.github.subhamtyagi.mini.chess.chess.BoardSettings
 import io.github.subhamtyagi.mini.chess.chess.ChessPosition
 import io.github.subhamtyagi.mini.chess.chess.GameStatus
+import io.github.subhamtyagi.mini.chess.chess.MoveAnimationType
 import io.github.subhamtyagi.mini.chess.chess.MoveTreePaths
 import io.github.subhamtyagi.mini.chess.chess.OpeningBook
+import io.github.subhamtyagi.mini.chess.chess.PgnColorPalette
 import io.github.subhamtyagi.mini.chess.chess.PgnParser
 import io.github.subhamtyagi.mini.chess.chess.engine.MoveEvaluator
 import io.github.subhamtyagi.mini.chess.chess.engine.MoveQuality
@@ -17,6 +21,7 @@ import io.github.subhamtyagi.mini.chess.chess.PieceType
 import io.github.subhamtyagi.mini.chess.chess.Square
 import io.github.subhamtyagi.mini.chess.ui.views.ImportFormat
 import io.github.subhamtyagi.mini.chess.ui.views.detectImportFormat
+import io.github.subhamtyagi.mini.chess.ui.views.detectPieceMoveAnimation
 import io.github.subhamtyagi.mini.chess.ui.views.pointerOffsetToSquare
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1006,5 +1011,106 @@ class ChessRulesTest {
         assertEquals("Short", entries[1].headers["Event"])
         assertEquals("Third", entries[2].headers["Event"])
         assertEquals("e5", PgnParser.parse(entries[1].rawPgn).getOrThrow().root.children[0].children[0].san)
+    }
+
+    @Test
+    fun pgnAppearanceSettingsClampFontSizeAndResolvePalettes() {
+        val settings = BoardSettings()
+        assertEquals(BoardSettings.DEFAULT_PGN_FONT_SIZE_SP, settings.pgnFontSizeSp)
+        assertEquals(PgnColorPalette.AUTO, settings.pgnColorPalette)
+
+        settings.updatePgnFontSizeSp(2)
+        assertEquals(BoardSettings.MIN_PGN_FONT_SIZE_SP, settings.pgnFontSizeSp)
+        settings.updatePgnFontSizeSp(99)
+        assertEquals(BoardSettings.MAX_PGN_FONT_SIZE_SP, settings.pgnFontSizeSp)
+        settings.updatePgnFontSizeSp(18)
+        assertEquals(18, settings.pgnFontSizeSp)
+
+        settings.updatePgnColorPalette(PgnColorPalette.PAPER)
+        assertEquals(PgnColorPalette.PAPER, settings.pgnColorPalette)
+        assertEquals(PgnColorPalette.AUTO, PgnColorPalette.fromName("UNKNOWN"))
+
+        settings.updateAppTheme(AppTheme.OCEAN)
+        assertEquals(AppTheme.OCEAN, settings.appTheme)
+    }
+
+    @Test
+    fun detectPieceMoveAnimationHandlesForwardAndBackwardCapturesEpCastleAndPromo() {
+        // 1. Forward capture & backward capture restore
+        val beforeCap = ChessPosition.fromFen("4k3/8/8/4p3/8/5N2/8/4K3 w - - 0 1").getOrThrow()
+        val capMove = beforeCap.parseSan("Nxe5")!!
+        val afterCap = beforeCap.applyMoveUnchecked(capMove)
+
+        val fwdCap = detectPieceMoveAnimation(beforeCap, afterCap, null, capMove, MoveAnimationType.SLIDE)
+        assertNotNull(fwdCap)
+        assertEquals(Square.fromAlgebraic("f3"), fwdCap!!.from)
+        assertEquals(Square.fromAlgebraic("e5"), fwdCap.to)
+        assertEquals(PieceType.PAWN, fwdCap.capturedPiece?.type)
+        assertEquals(Square.fromAlgebraic("e5"), fwdCap.capturedSquare)
+
+        val bwdCap = detectPieceMoveAnimation(afterCap, beforeCap, capMove, null, MoveAnimationType.FADE)
+        assertNotNull(bwdCap)
+        assertEquals(Square.fromAlgebraic("e5"), bwdCap!!.from)
+        assertEquals(Square.fromAlgebraic("f3"), bwdCap.to)
+        assertEquals(PieceType.PAWN, bwdCap.restoredPiece?.type)
+        assertEquals(Square.fromAlgebraic("e5"), bwdCap.restoredSquare)
+
+        // 2. En passant forward & backward
+        val beforeEp = ChessPosition.fromFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1").getOrThrow()
+        val epMove = beforeEp.parseSan("exd6")!!
+        val afterEp = beforeEp.applyMoveUnchecked(epMove)
+
+        val fwdEp = detectPieceMoveAnimation(beforeEp, afterEp, null, epMove, MoveAnimationType.SLIDE)
+        assertNotNull(fwdEp)
+        assertEquals(Square.fromAlgebraic("d5"), fwdEp!!.capturedSquare)
+
+        val bwdEp = detectPieceMoveAnimation(afterEp, beforeEp, epMove, null, MoveAnimationType.SLIDE)
+        assertNotNull(bwdEp)
+        assertEquals(Square.fromAlgebraic("d5"), bwdEp!!.restoredSquare)
+        assertEquals(PieceType.PAWN, bwdEp.restoredPiece?.type)
+
+        // 3. Castling forward & backward (rook coordinates included for FADE/SLIDE)
+        val beforeCastle = ChessPosition.fromFen("4k3/8/8/8/8/8/8/4K2R w K - 0 1").getOrThrow()
+        val castleMove = beforeCastle.parseSan("O-O")!!
+        val afterCastle = beforeCastle.applyMoveUnchecked(castleMove)
+
+        val fwdCastle = detectPieceMoveAnimation(beforeCastle, afterCastle, null, castleMove, MoveAnimationType.FADE)
+        assertNotNull(fwdCastle)
+        assertEquals(Square.H1, fwdCastle!!.rookFrom)
+        assertEquals(Square.F1, fwdCastle.rookTo)
+
+        val bwdCastle = detectPieceMoveAnimation(afterCastle, beforeCastle, castleMove, null, MoveAnimationType.FADE)
+        assertNotNull(bwdCastle)
+        assertEquals(Square.F1, bwdCastle!!.rookFrom)
+        assertEquals(Square.H1, bwdCastle.rookTo)
+
+        // 4. Backward promotion tracks fadeFromPiece (Queen -> Pawn)
+        val beforePromo = ChessPosition.fromFen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1").getOrThrow()
+        val promoMove = beforePromo.parseSan("e8=Q")!!
+        val afterPromo = beforePromo.applyMoveUnchecked(promoMove)
+        val bwdPromo = detectPieceMoveAnimation(afterPromo, beforePromo, promoMove, null, MoveAnimationType.FADE)
+        assertNotNull(bwdPromo)
+        assertEquals(PieceType.QUEEN, bwdPromo!!.fadeFromPiece?.type)
+        assertEquals(PieceType.PAWN, bwdPromo.piece.type)
+    }
+
+    @Test
+    fun positionKeyFastEpAndOpeningWarmUpWorkAccurately() {
+        // Legal en passant includes ep square in key; pinned en passant excludes it
+        val legalEp = ChessPosition.fromFen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1").getOrThrow()
+        assertTrue(legalEp.positionKey().endsWith(" d6"))
+
+        val pinnedEp = ChessPosition.fromFen("4k3/8/8/r2pP2K/8/8/8/8 w - d6 0 1").getOrThrow()
+        assertTrue(pinnedEp.positionKey().endsWith(" -"))
+
+        OpeningBook.warmUp()
+        assertTrue(OpeningBook.isReady)
+        val parsed = PgnParser.parse("1. e4 c5 2. Nf3 d6 *").getOrThrow()
+        val game = AnalysisGame()
+        game.applyParsedPgn(parsed)
+        game.goToEnd()
+        val info = OpeningBook.findOpeningIfReady(game.currentNode)
+        assertNotNull(info)
+        assertEquals("B50", info?.eco)
     }
 }

@@ -3,6 +3,8 @@ package io.github.subhamtyagi.mini.chess.ui.views
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +24,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -134,6 +140,35 @@ internal fun ModalOverlayCard(
 }
 
 @Composable
+internal fun AnimatedEvalBar(
+    rawEvalFraction: Float,
+    barHeight: Dp,
+    durationMs: Int = 250
+) {
+    val evalFractionState = animateFloatAsState(
+        targetValue = rawEvalFraction,
+        animationSpec = tween(durationMillis = durationMs),
+        label = "evalBar"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(barHeight)
+            .background(Color(0xFF3A3733))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                    scaleX = evalFractionState.value.coerceIn(0.02f, 0.98f)
+                }
+                .background(Color(0xFFF0F0F0))
+        )
+    }
+}
+
+@Composable
 internal fun rememberThinkingDots(active: Boolean): Int {
     var dotCount by remember { mutableIntStateOf(1) }
     LaunchedEffect(active) {
@@ -166,4 +201,67 @@ internal fun readClipboard(context: Context): String? {
 internal fun writeClipboard(context: Context, label: String, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+@Composable
+internal inline fun KeyedSideEffect(
+    key1: Any?,
+    crossinline effect: () -> Unit
+) {
+    val token = remember(key1) { Any() }
+    val committed = remember { arrayOfNulls<Any>(1) }
+    SideEffect {
+        if (committed[0] !== token) {
+            committed[0] = token
+            effect()
+        }
+    }
+}
+
+@Composable
+internal inline fun KeyedSideEffect(
+    key1: Any?,
+    key2: Any?,
+    crossinline effect: () -> Unit
+) {
+    val token = remember(key1, key2) { Any() }
+    val committed = remember { arrayOfNulls<Any>(1) }
+    SideEffect {
+        if (committed[0] !== token) {
+            committed[0] = token
+            effect()
+        }
+    }
+}
+
+@Composable
+internal inline fun KeyedSideEffect(
+    key1: Any?,
+    key2: Any?,
+    key3: Any?,
+    crossinline effect: () -> Unit
+) {
+    val token = remember(key1, key2, key3) { Any() }
+    val committed = remember { arrayOfNulls<Any>(1) }
+    SideEffect {
+        if (committed[0] !== token) {
+            committed[0] = token
+            effect()
+        }
+    }
+}
+
+@Composable
+internal inline fun KeyedSideEffect(
+    vararg keys: Any?,
+    crossinline effect: () -> Unit
+) {
+    val token = remember(*keys) { Any() }
+    val committed = remember { arrayOfNulls<Any>(1) }
+    SideEffect {
+        if (committed[0] !== token) {
+            committed[0] = token
+            effect()
+        }
+    }
 }

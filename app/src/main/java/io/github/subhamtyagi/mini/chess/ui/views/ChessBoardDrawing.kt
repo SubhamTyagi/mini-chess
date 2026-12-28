@@ -2,10 +2,12 @@ package io.github.subhamtyagi.mini.chess.ui.views
 
 import android.graphics.Paint
 import android.graphics.Typeface
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -32,6 +34,26 @@ import kotlin.math.sin
 private val SelectedSquareColor = Color(0x9914551E)
 private val LegalIndicatorColor = Color(0x6614551E)
 private val CheckHighlightColor = Color(0xFFEB0000)
+private val CheckGradientColors = listOf(
+    CheckHighlightColor.copy(alpha = 0.9f),
+    CheckHighlightColor.copy(alpha = 0.45f),
+    Color.Transparent
+)
+
+internal fun createCheckSquareBrush(
+    checkSquare: Square,
+    isFlipped: Boolean,
+    cellSize: Float
+): Brush {
+    val col = if (isFlipped) 7 - checkSquare.file else checkSquare.file
+    val row = if (isFlipped) checkSquare.rank else 7 - checkSquare.rank
+    val center = Offset((col + 0.5f) * cellSize, (row + 0.5f) * cellSize)
+    return Brush.radialGradient(
+        colors = CheckGradientColors,
+        center = center,
+        radius = (cellSize * 0.65f).coerceAtLeast(1f)
+    )
+}
 
 internal fun DrawScope.drawBoardSquares(
     position: ChessPosition,
@@ -42,6 +64,7 @@ internal fun DrawScope.drawBoardSquares(
     selectedSquare: Square?,
     draggingFrom: Square?,
     checkSquare: Square?,
+    checkBrush: Brush?,
     showLegalMoves: Boolean,
     legalTargetSet: Set<Square>
 ) {
@@ -67,18 +90,9 @@ internal fun DrawScope.drawBoardSquares(
                 drawRect(color = SelectedSquareColor, topLeft = topLeft, size = Size(cellSize, cellSize))
             }
 
-            if (square == checkSquare) {
-                val center = Offset(topLeft.x + cellSize / 2f, topLeft.y + cellSize / 2f)
+            if (square == checkSquare && checkBrush != null) {
                 drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            CheckHighlightColor.copy(alpha = 0.9f),
-                            CheckHighlightColor.copy(alpha = 0.45f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = cellSize * 0.65f
-                    ),
+                    brush = checkBrush,
                     topLeft = topLeft,
                     size = Size(cellSize, cellSize)
                 )
@@ -138,59 +152,82 @@ internal fun BoardAnnotationsCanvas(
     engineArrow: BoardArrow?,
     arrows: List<BoardArrow>,
     circles: List<BoardCircle>,
-    previewFrom: Square?,
-    previewTo: Square?
+    previewFromProvider: () -> Square?,
+    previewToProvider: () -> Square?
 ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val cellSize = minOf(size.width, size.height) / 8f
-
-        fun squareCenter(square: Square): Offset {
-            val col = if (isFlipped) 7 - square.file else square.file
-            val row = if (isFlipped) square.rank else 7 - square.rank
-            return Offset((col + 0.5f) * cellSize, (row + 0.5f) * cellSize)
-        }
-
-        // Draw engine best-move/hint arrow underneath user arrows.
-        if (engineArrow != null) {
-            drawChessArrow(
-                from = squareCenter(engineArrow.from),
-                to = squareCenter(engineArrow.to),
-                cellSize = cellSize,
-                color = Color(engineArrow.color.argb)
-            )
-        }
-
-        for (circle in circles) {
-            drawCircle(
-                color = Color(circle.color.argb),
-                radius = cellSize * 0.44f,
-                center = squareCenter(circle.square),
-                style = Stroke(width = cellSize * 0.085f)
-            )
-        }
-
-        for (arrow in arrows) {
-            drawChessArrow(
-                from = squareCenter(arrow.from),
-                to = squareCenter(arrow.to),
-                cellSize = cellSize,
-                color = Color(arrow.color.argb),
-                number = arrow.number
-            )
-        }
-
-        if (previewFrom != null && previewTo != null && previewFrom != previewTo &&
-            position.isValidArrowMove(previewFrom, previewTo)
-        ) {
-            val previewColor = resolvePreviewArrowColor(arrowColorMode, position[previewFrom]?.color)
-            drawChessArrow(
-                from = squareCenter(previewFrom),
-                to = squareCenter(previewTo),
-                cellSize = cellSize,
-                color = Color(previewColor.argb).copy(alpha = 0.55f)
-            )
+    val arrowPath = remember { Path() }
+    val badgePaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
         }
     }
+
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                onDrawBehind {
+                    val cellSize = minOf(size.width, size.height) / 8f
+
+                    fun squareCenter(square: Square): Offset {
+                        val col = if (isFlipped) 7 - square.file else square.file
+                        val row = if (isFlipped) square.rank else 7 - square.rank
+                        return Offset((col + 0.5f) * cellSize, (row + 0.5f) * cellSize)
+                    }
+
+                    // Draw engine best-move/hint arrow underneath user arrows.
+                    if (engineArrow != null) {
+                        drawChessArrow(
+                            from = squareCenter(engineArrow.from),
+                            to = squareCenter(engineArrow.to),
+                            cellSize = cellSize,
+                            color = Color(engineArrow.color.argb),
+                            arrowPath = arrowPath,
+                            badgePaint = badgePaint
+                        )
+                    }
+
+                    for (circle in circles) {
+                        drawCircle(
+                            color = Color(circle.color.argb),
+                            radius = cellSize * 0.44f,
+                            center = squareCenter(circle.square),
+                            style = Stroke(width = cellSize * 0.085f)
+                        )
+                    }
+
+                    for (arrow in arrows) {
+                        drawChessArrow(
+                            from = squareCenter(arrow.from),
+                            to = squareCenter(arrow.to),
+                            cellSize = cellSize,
+                            color = Color(arrow.color.argb),
+                            arrowPath = arrowPath,
+                            badgePaint = badgePaint,
+                            number = arrow.number
+                        )
+                    }
+
+                    val previewFrom = previewFromProvider()
+                    val previewTo = previewToProvider()
+                    if (previewFrom != null && previewTo != null && previewFrom != previewTo &&
+                        position.isValidArrowMove(previewFrom, previewTo)
+                    ) {
+                        val previewColor = resolvePreviewArrowColor(arrowColorMode, position[previewFrom]?.color)
+                        drawChessArrow(
+                            from = squareCenter(previewFrom),
+                            to = squareCenter(previewTo),
+                            cellSize = cellSize,
+                            color = Color(previewColor.argb).copy(alpha = 0.55f),
+                            arrowPath = arrowPath,
+                            badgePaint = badgePaint
+                        )
+                    }
+                }
+            }
+    )
 }
 
 private fun resolvePreviewArrowColor(mode: ArrowColorMode, pieceColor: PieceColor?): ArrowColor =
@@ -211,6 +248,8 @@ private fun DrawScope.drawChessArrow(
     to: Offset,
     cellSize: Float,
     color: Color,
+    arrowPath: Path,
+    badgePaint: Paint,
     number: Int? = null
 ) {
     val dx = to.x - from.x
@@ -237,7 +276,8 @@ private fun DrawScope.drawChessArrow(
     val baseY = tipY - sinA * headLength
 
     // Single seamless filled polygon prevents translucent alpha overlap seam at arrowhead base.
-    val path = Path().apply {
+    arrowPath.rewind()
+    arrowPath.apply {
         moveTo(sx + perpX * shaftHalfWidth, sy + perpY * shaftHalfWidth)
         lineTo(baseX + perpX * shaftHalfWidth, baseY + perpY * shaftHalfWidth)
         lineTo(baseX + perpX * headHalfWidth, baseY + perpY * headHalfWidth)
@@ -247,13 +287,14 @@ private fun DrawScope.drawChessArrow(
         lineTo(sx - perpX * shaftHalfWidth, sy - perpY * shaftHalfWidth)
         close()
     }
-    drawPath(path = path, color = color)
+    drawPath(path = arrowPath, color = color)
 
     if (number != null) {
         drawArrowNumberBadge(
             center = Offset(sx + (baseX - sx) * 0.45f, sy + (baseY - sy) * 0.45f),
             cellSize = cellSize,
             color = color,
+            badgePaint = badgePaint,
             number = number
         )
     }
@@ -263,6 +304,7 @@ private fun DrawScope.drawArrowNumberBadge(
     center: Offset,
     cellSize: Float,
     color: Color,
+    badgePaint: Paint,
     number: Int
 ) {
     val badgeRadius = cellSize * 0.165f
@@ -274,17 +316,12 @@ private fun DrawScope.drawArrowNumberBadge(
         style = Stroke(width = (cellSize * 0.028f).coerceAtLeast(1.5f))
     )
     val label = number.toString()
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = android.graphics.Color.WHITE
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-        textSize = if (label.length >= 2) cellSize * 0.19f else cellSize * 0.23f
-    }
-    val fm = textPaint.fontMetrics
+    badgePaint.textSize = if (label.length >= 2) cellSize * 0.19f else cellSize * 0.23f
+    val fm = badgePaint.fontMetrics
     drawContext.canvas.nativeCanvas.drawText(
         label,
         center.x,
         center.y - (fm.ascent + fm.descent) / 2f,
-        textPaint
+        badgePaint
     )
 }
